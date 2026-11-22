@@ -351,7 +351,7 @@ class EditProfilePage(BasePage):
             helpers.show_error(self.message_label, "Username sudah dipakai, coba yang lain.")
             return
 
-        user = data_store.current_user
+        user = dict(data_store.current_user)      # salinan: memori baru berubah SETELAH database berhasil menyimpan
         user["nama"] = name
         user["username"] = username
         user["prodi"] = prodi

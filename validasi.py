@@ -80,6 +80,7 @@ def bersihkan_teks(teks, satu_baris=True):
         return re.sub(r"\s+", " ", teks).strip()
     teks = teks.replace("\r\n", "\n").replace("\r", "\n")
     teks = re.sub(r"[ \t]+", " ", teks)                      # spasi berulang dipadatkan
+    teks = re.sub(r" ?\n ?", "\n", teks)                      # tidak ada spasi di awal / akhir tiap baris
     teks = re.sub(r"\n{3,}", "\n\n", teks)                   # maksimal satu baris kosong berturut-turut
     return teks.strip()
 
