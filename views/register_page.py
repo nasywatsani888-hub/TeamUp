@@ -1,6 +1,6 @@
 # views/register_page.py — halaman Daftar
 from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QLineEdit, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QLineEdit, QWidget, QVBoxLayout
 from views.auth_page import AuthPage
 from views.loading_button import LoadingButton
 import config
@@ -20,6 +20,11 @@ class RegisterPage(AuthPage):
 
     def __init__(self):
         super().__init__()
+        # Kerapatan layout disesuaikan agar pas di layar tanpa scrolling
+        self.form_layout.setSpacing(4)
+        self.content_layout.setContentsMargins(20, 2, 20, 2)
+        self.right_layout.setContentsMargins(0, 0, 10, 4)
+
         # Ukuran proporsional mengikuti standar halaman Masuk (sizes.py)
         self.add_title("Selamat bergabung!", "Isi data diri untuk mulai menggunakan aplikasi",
                        title_size=sizes.LOGIN_TITLE_FONT, subtitle_size=13)
@@ -37,27 +42,50 @@ QLineEdit:focus {{ border: 1px solid {config.COLOR_PRIMARY}; }}
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("Nama lengkap Anda")
         self.name_input.setStyleSheet(input_style)
-        self.add_field("Nama lengkap", self.name_input, label_size=sizes.LOGIN_LABEL_FONT, field_size=REGISTER_FIELD)
+        self.add_field("Nama lengkap", self.name_input, label_size=sizes.LOGIN_LABEL_FONT, field_size=REGISTER_FIELD, spacing=4)
 
         self.email_input = QLineEdit()
         self.email_input.setPlaceholderText("nama@email.com")
         self.email_input.setStyleSheet(input_style)
-        self.add_field("Email", self.email_input, label_size=sizes.LOGIN_LABEL_FONT, field_size=REGISTER_FIELD)
+        self.add_field("Email", self.email_input, label_size=sizes.LOGIN_LABEL_FONT, field_size=REGISTER_FIELD, spacing=4)
 
-        self.password_input = helpers.PasswordField(validasi.ATURAN_PASSWORD)
-        self.add_field("Password", self.password_input, label_size=sizes.LOGIN_LABEL_FONT, field_size=REGISTER_FIELD)
+        # Kolom Password dengan indikator syarat dinamis di bawahnya
+        self.password_input = helpers.PasswordField("Buat password baru")
+        self.password_input.setFixedSize(*REGISTER_FIELD)
         self.password_input.input.setStyleSheet("border: none; background: transparent; padding: 0 8px 0 16px;")
 
+        pwd_group = QWidget()
+        pwd_group.setFixedWidth(sizes.LOGIN_FIELD_WIDTH)
+        pwd_layout = QVBoxLayout(pwd_group)
+        pwd_layout.setContentsMargins(0, 0, 0, 0)
+        pwd_layout.setSpacing(0)
+        pwd_layout.addWidget(helpers.make_label("Password", sizes.LOGIN_LABEL_FONT))
+        pwd_layout.addSpacing(4)
+        pwd_layout.addWidget(self.password_input)
+        pwd_layout.addSpacing(4)
+
+        self.password_hint_label = QLabel()
+        self.password_hint_label.setWordWrap(True)
+        self.password_hint_label.setMinimumHeight(34)
+        self.password_hint_label.setStyleSheet("font-size: 11px;")
+        pwd_layout.addWidget(self.password_hint_label)
+
+        self.form_layout.addWidget(pwd_group, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.form_layout.addSpacing(4)
+
+        self.password_input.input.textChanged.connect(self._update_password_hints)
+        self._update_password_hints()
+
         self.confirm_input = helpers.PasswordField("Ulangi password")
-        self.add_field("Konfirmasi Password", self.confirm_input, label_size=sizes.LOGIN_LABEL_FONT, field_size=REGISTER_FIELD)
+        self.add_field("Konfirmasi Password", self.confirm_input, label_size=sizes.LOGIN_LABEL_FONT, field_size=REGISTER_FIELD, spacing=4)
         self.confirm_input.input.setStyleSheet("border: none; background: transparent; padding: 0 8px 0 16px;")
 
-        # Kotak checkbox syarat & ketentuan: terkunci 320px dan minimum tinggi 44px agar teks 2 baris tidak terpotong
+        # Kotak checkbox syarat & ketentuan: terkunci 320px dan tinggi proporsional agar teks 2 baris tidak terpotong
         terms_row_box = QWidget()
         terms_row_box.setFixedWidth(sizes.LOGIN_FIELD_WIDTH)
-        terms_row_box.setMinimumHeight(44)
+        terms_row_box.setMinimumHeight(34)
         terms_row = QHBoxLayout(terms_row_box)
-        terms_row.setContentsMargins(0, 2, 0, 2)
+        terms_row.setContentsMargins(0, 0, 0, 0)
         terms_row.setSpacing(10)
 
         self.terms_checkbox = QCheckBox()
@@ -143,6 +171,24 @@ QPushButton:disabled {{ background-color: {config.COLOR_PRIMARY_HOVER}; color: r
 
         QTimer.singleShot(250, _do_register)
 
+    def _update_password_hints(self, _text=""):
+        """Perbarui status indikator syarat password secara real-time saat user mengetik."""
+        pwd = self.password_input.text()
+        rules = [
+            (len(pwd) >= 16, "16+&nbsp;karakter"),
+            (any(c.isupper() for c in pwd), "Kapital&nbsp;(A-Z)"),
+            (any(c.islower() for c in pwd), "Kecil&nbsp;(a-z)"),
+            (any(c.isdigit() for c in pwd), "Angka&nbsp;(0-9)"),
+            (any(not c.isalnum() for c in pwd), "Simbol"),
+        ]
+        parts = []
+        for ok, text in rules:
+            if ok:
+                parts.append(f"<span style='color: #22C55E; font-weight: bold;'>✓ {text}</span>")
+            else:
+                parts.append(f"<span style='color: #94A3B8;'>○ {text}</span>")
+        self.password_hint_label.setText(", ".join(parts))
+
     def on_show(self):
         self.name_input.clear()
         self.email_input.clear()
@@ -151,3 +197,4 @@ QPushButton:disabled {{ background-color: {config.COLOR_PRIMARY_HOVER}; color: r
         self.terms_checkbox.setChecked(False)
         self.message_label.setText("")
         self.register_button.stop_loading()
+        self._update_password_hints()

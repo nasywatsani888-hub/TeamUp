@@ -42,10 +42,13 @@ class AuthPage(BasePage):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area = scroll
 
         content = QWidget()
+        self.content_widget = content
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(20, 20, 20, 20)
+        self.content_layout = content_layout
 
         form = QWidget()
         form.setMaximumWidth(600)
@@ -122,7 +125,7 @@ class AuthPage(BasePage):
         self.form_layout.addWidget(box, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.form_layout.addSpacing(14)
 
-    def add_field(self, label_text, widget, label_size=None, field_size=None):
+    def add_field(self, label_text, widget, label_size=None, field_size=None, spacing=12):
         """field_size (lebar, tinggi) opsional: label & widget dibungkus satu kolom
         selebar itu supaya keduanya rata kiri sejajar, sesuai ukuran di desain."""
         if field_size:
@@ -138,4 +141,5 @@ class AuthPage(BasePage):
         else:
             self.form_layout.addWidget(helpers.make_label(label_text, label_size))
             self.form_layout.addWidget(widget)
-        self.form_layout.addSpacing(12)
+        if spacing > 0:
+            self.form_layout.addSpacing(spacing)
