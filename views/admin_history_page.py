@@ -13,6 +13,7 @@ class AdminHistoryPage(QWidget):
     dashboard_clicked = Signal()
     antrian_clicked = Signal()
     logout_clicked = Signal()
+    bantuan_clicked = Signal()
     tinjau_clicked = Signal(dict)
 
     def __init__(self):
@@ -29,6 +30,7 @@ class AdminHistoryPage(QWidget):
         self.sidebar.dashboard_clicked.connect(self.dashboard_clicked.emit)
         self.sidebar.antrian_clicked.connect(self.antrian_clicked.emit)
         self.sidebar.logout_clicked.connect(self.logout_clicked.emit)
+        self.sidebar.bantuan_clicked.connect(self.bantuan_clicked.emit)
         root_layout.addWidget(self.sidebar)
 
         # 2. Konten Utama (Kanan)

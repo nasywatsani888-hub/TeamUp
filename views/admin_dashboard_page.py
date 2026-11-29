@@ -92,6 +92,7 @@ class AdminDashboardPage(QWidget):
     logout_clicked = Signal()
     antrian_clicked = Signal()
     riwayat_clicked = Signal()
+    bantuan_clicked = Signal()
 
     def __init__(self):
         super().__init__()
@@ -106,6 +107,7 @@ class AdminDashboardPage(QWidget):
         self.sidebar.antrian_clicked.connect(self.antrian_clicked.emit)
         self.sidebar.riwayat_clicked.connect(self.riwayat_clicked.emit)
         self.sidebar.logout_clicked.connect(self.logout_clicked.emit)
+        self.sidebar.bantuan_clicked.connect(self.bantuan_clicked.emit)
         root_layout.addWidget(self.sidebar)
 
         # === 2. KONTEN UTAMA (KANAN) ===

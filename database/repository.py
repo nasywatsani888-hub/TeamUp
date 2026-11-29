@@ -316,9 +316,45 @@ def tambah_postingan_counter(post_id, kolom, delta=1):
         c.execute(f"UPDATE postingan SET {kolom} = MAX(0, {kolom} + ?) WHERE id = ?", (delta, post_id))
 
 
+def _petakan_jenis_lomba(kategori):
+    """Petakan kategori postingan ke daftar nilai CHECK kolom lomba.jenis."""
+    k = (kategori or "").lower()
+    if "hackathon" in k:
+        return "Hackathon"
+    if "kti" in k or "pkm" in k or "essay" in k:
+        return "KTI/PKM"
+    if "ui" in k or "ux" in k or "desain" in k:
+        return "Desain/UI-UX"
+    return "Lainnya"
+
+
+def _publikasikan_ke_lomba(c, baris, sekarang):
+    """Salin postingan yang disetujui ke katalog tabel 'lomba' jika belum ada."""
+    sudah_ada = c.execute("SELECT id FROM lomba WHERE LOWER(judul) = LOWER(?)", (baris["judul"],)).fetchone()
+    if sudah_ada:
+        return
+    tenggat = baris["tenggat_lomba"] or (_sekarang() + timedelta(days=30)).date().isoformat()
+    tanggal_pel = baris["tanggal_lomba"] or ""
+    penyelenggara = baris["penyelenggara"] or "Penyelenggara Terverifikasi"
+    jenis = _petakan_jenis_lomba(baris["kategori"])
+    cur = c.execute(
+        "INSERT INTO lomba(judul, penyelenggara, kategori, warna, tanggal_pelaksanaan, "
+        "tenggat_pendaftaran, deskripsi, link, diunggah_pada, jenis) "
+        "VALUES (?, ?, ?, '#1B2A5E', ?, ?, ?, ?, ?, ?)",
+        (baris["judul"], penyelenggara, baris["kategori"] or "Umum", tanggal_pel,
+         tenggat, baris["deskripsi"] or "", baris["link"] or "", sekarang, jenis)
+    )
+    lomba_id = cur.lastrowid
+    c.execute("INSERT OR IGNORE INTO lomba_jenjang(lomba_id, jenjang) VALUES (?, 'Mahasiswa')", (lomba_id,))
+    nama_poster = baris["gambar"] or baris["poster"] or ""
+    if nama_poster:
+        c.execute("INSERT INTO poster_lomba(lomba_id, nama_file) VALUES (?, ?)", (lomba_id, nama_poster))
+
+
 @_bungkus
 def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bagian_diperbaiki="", oleh=None):
     """Sisi ADMIN: ubah status + (kalau Disetujui / Revisi) buat notifikasi untuk pemilik, dalam SATU transaksi.
+    Jika Disetujui, otomatis mempublikasikan kompetisi ke katalog tabel lomba.
     'oleh' = email pelaku; WAJIB admin (lihat hak_akses). Tanpa ini siapa pun bisa menyetujui lomba sendiri."""
     izin, pesan = hak_akses.boleh_putuskan_postingan(oleh)
     if not izin:
@@ -326,7 +362,7 @@ def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bag
     if status not in hak_akses.STATUS_VALID:
         raise DataTidakValid(f"Status tidak dikenal: {status}")
     with db.koneksi() as c:
-        baris = c.execute("SELECT p.judul, p.user_id FROM postingan p WHERE p.id = ?", (post_id,)).fetchone()
+        baris = c.execute("SELECT p.* FROM postingan p WHERE p.id = ?", (post_id,)).fetchone()
         if baris is None:
             raise DataTidakValid(f"Postingan {post_id} tidak ditemukan")
         sekarang = _tulis_waktu(_sekarang())
@@ -336,6 +372,8 @@ def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bag
         if status in ("Disetujui", "Revisi"):
             c.execute("INSERT INTO notifikasi(user_id, jenis, judul, dibuat_pada) VALUES (?, ?, ?, ?)",
                       (baris["user_id"], status.lower(), baris["judul"], sekarang))
+        if status == "Disetujui":
+            _publikasikan_ke_lomba(c, baris, sekarang)
 
 
 # ================================================================== NOTIFIKASI

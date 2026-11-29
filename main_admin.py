@@ -60,9 +60,9 @@ class AdminMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(config.APP_NAME)
-        # Ukuran jendela terakhir diingat di pengaturan.json (sama seperti aplikasi user)
-        self.resize(max(config.WINDOW_MIN_WIDTH, settings_store.ambil("jendela_lebar")),
-                    max(config.WINDOW_MIN_HEIGHT, settings_store.ambil("jendela_tinggi")))
+        # Ukuran jendela admin disimpan terpisah agar tidak menimpa ukuran aplikasi user
+        self.resize(max(config.WINDOW_MIN_WIDTH, settings_store.ambil("admin_jendela_lebar")),
+                    max(config.WINDOW_MIN_HEIGHT, settings_store.ambil("admin_jendela_tinggi")))
         self.setMinimumSize(config.WINDOW_MIN_WIDTH, config.WINDOW_MIN_HEIGHT)
 
         # Stacked Widget untuk navigasi halaman admin
@@ -95,11 +95,13 @@ class AdminMainWindow(QMainWindow):
         self.dashboard_page.antrian_clicked.connect(lambda: self.show_page(self.antrian_page))
         self.dashboard_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
         self.dashboard_page.logout_clicked.connect(self.handle_logout)
+        self.dashboard_page.bantuan_clicked.connect(self.handle_bantuan)
 
         # 3. Antrian Verifikasi
         self.antrian_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
         self.antrian_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
         self.antrian_page.logout_clicked.connect(self.handle_logout)
+        self.antrian_page.bantuan_clicked.connect(self.handle_bantuan)
         self.antrian_page.tinjau_clicked.connect(self.handle_tinjau_lomba)
 
         # 4. Detail Tinjauan Lomba
@@ -108,11 +110,13 @@ class AdminMainWindow(QMainWindow):
         self.detail_review_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
         self.detail_review_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
         self.detail_review_page.logout_clicked.connect(self.handle_logout)
+        self.detail_review_page.bantuan_clicked.connect(self.handle_bantuan)
 
         # 5. Riwayat Verifikasi
         self.riwayat_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
         self.riwayat_page.antrian_clicked.connect(lambda: self.show_page(self.antrian_page))
         self.riwayat_page.logout_clicked.connect(self.handle_logout)
+        self.riwayat_page.bantuan_clicked.connect(self.handle_bantuan)
         self.riwayat_page.tinjau_clicked.connect(self.handle_tinjau_lomba)
 
     def show_page(self, page):
@@ -130,10 +134,28 @@ class AdminMainWindow(QMainWindow):
         super().closeEvent(event)
 
     def simpan_ukuran_jendela(self):
-        """Simpan ukuran jendela normal/maksimal ke pengaturan.json."""
+        """Simpan ukuran jendela normal/maksimal admin ke pengaturan.json."""
         ukuran = self.normalGeometry().size() if self.isMaximized() else self.size()
-        settings_store.atur_banyak(jendela_lebar=ukuran.width(), jendela_tinggi=ukuran.height(),
-                                   jendela_maksimal=self.isMaximized())
+        settings_store.atur_banyak(admin_jendela_lebar=ukuran.width(),
+                                   admin_jendela_tinggi=ukuran.height(),
+                                   admin_jendela_maksimal=self.isMaximized())
+
+    def handle_bantuan(self):
+        dlg = AdminModalDialog(
+            mode="info",
+            title="Pusat Bantuan Administrator",
+            subtitle="Panduan verifikasi & kontak dukungan teknis",
+            message=(
+                "• Gunakan menu Antrian Verifikasi untuk meninjau pengajuan lomba baru.\n"
+                "• Klik 'Setujui' untuk mempublikasikan lomba langsung ke Beranda User.\n"
+                "• Klik 'Minta revisi' atau 'Tolak' dengan catatan yang jelas bagi pengunggah.\n\n"
+                "Dukungan Teknis: support@teamup.com"
+            ),
+            confirm_text="Mengerti",
+            cancel_text="",
+            parent=self
+        )
+        dlg.exec()
 
     def handle_login_success(self, user_data):
         data_store.current_user = user_data
@@ -169,7 +191,7 @@ def main():
     penanganan_error.setup_logging(log_file=admin_log_path)
 
     window = AdminMainWindow()
-    if settings_store.ambil("jendela_maksimal"):
+    if settings_store.ambil("admin_jendela_maksimal"):
         window.showMaximized()
     else:
         window.show()

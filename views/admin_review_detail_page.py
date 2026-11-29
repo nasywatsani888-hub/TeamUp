@@ -1,12 +1,13 @@
 # views/admin_review_detail_page.py — Halaman Detail Tinjauan Lomba Administrator
 import os
 from datetime import datetime
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPixmap, QPainter, QPainterPath, QPen
+from PySide6.QtCore import Qt, Signal, QUrl
+from PySide6.QtGui import QColor, QPixmap, QPainter, QPainterPath, QPen, QDesktopServices
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, 
                                QLabel, QPushButton, QFrame, QDialog)
 import config
 import data_store
+import file_storage
 from database import repository
 from views.admin_sidebar import AdminSidebar
 from views.admin_verification_page import resolve_poster_path
@@ -110,6 +111,7 @@ class AdminReviewDetailPage(QWidget):
     dashboard_clicked = Signal()
     riwayat_clicked = Signal()
     logout_clicked = Signal()
+    bantuan_clicked = Signal()
 
     def __init__(self):
         super().__init__()
@@ -126,6 +128,7 @@ class AdminReviewDetailPage(QWidget):
         self.sidebar.antrian_clicked.connect(self.back_clicked.emit)
         self.sidebar.riwayat_clicked.connect(self.riwayat_clicked.emit)
         self.sidebar.logout_clicked.connect(self.logout_clicked.emit)
+        self.sidebar.bantuan_clicked.connect(self.bantuan_clicked.emit)
         root_layout.addWidget(self.sidebar)
 
         # 2. Konten Utama (Kanan)
@@ -342,12 +345,18 @@ QPushButton:hover { background-color: #B91C1C; }
     def _buka_surat_resmi(self):
         if not self.current_post:
             return
-        dokumen = self.current_post.get("dokumen") or "surat_resmi.pdf"
+        dokumen = self.current_post.get("dokumen") or ""
+        if dokumen:
+            unggah_path = os.path.join(file_storage.folder_jenis("dokumen"), dokumen)
+            if os.path.exists(unggah_path):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(unggah_path))
+                return
+        nama_tampil = dokumen or "surat_resmi.pdf"
         dlg = AdminModalDialog(
             mode="info",
             title="Dokumen Surat Resmi",
             subtitle="Lampiran verifikasi penyelenggara",
-            message=f"Berkas lampiran: {dokumen}\n\nDokumen resmi dari penyelenggara lomba telah tersedia dan memenuhi persyaratan verifikasi.",
+            message=f"Berkas lampiran: {nama_tampil}\n\nDokumen resmi dari penyelenggara lomba telah tersedia dalam data pengajuan.",
             confirm_text="Tutup",
             cancel_text="",
             parent=self.window()

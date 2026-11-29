@@ -25,6 +25,9 @@ BAWAAN = {
     "jendela_lebar": 1320,
     "jendela_tinggi": 720,
     "jendela_maksimal": True,
+    "admin_jendela_lebar": 1320,
+    "admin_jendela_tinggi": 720,
+    "admin_jendela_maksimal": True,
 }
 
 _kunci = threading.Lock()        # worker thread dan thread UI bisa menyimpan bersamaan

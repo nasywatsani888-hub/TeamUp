@@ -130,6 +130,15 @@ class DashboardPage(BasePage):
         mis. Profil Rekan yang dibuka dari Notifikasi tetap menandai 'Notifikasi')."""
         if key not in ("detail_lomba", "profil_rekan", "unggah_form", "post_detail", "post_sukses"):   # halaman "turunan" tidak dihitung
             self.current_key = key
+        if key in ("beranda", "lomba", "notifikasi", "unggah"):
+            data_store.segarkan_dari_db()
+            halaman = self.content.get(key)
+            if hasattr(halaman, "refresh"):
+                halaman.refresh()
+            elif hasattr(halaman, "muat_lagi"):
+                halaman.muat_lagi()
+            elif hasattr(halaman, "on_show"):
+                halaman.on_show()
         memory_tools.catat(key)          # hanya mencetak kalau TEAMUP_DEBUG_MEMORY=1
         self.sidebar.refresh_profile()   # @username di kartu profil sidebar
         self.pages.setCurrentWidget(self.content[key])

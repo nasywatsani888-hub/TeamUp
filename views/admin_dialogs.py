@@ -99,8 +99,8 @@ class AdminModalDialog(QDialog):
         # Kartu putih di tengah
         self.card = QFrame()
         self.card.setObjectName("TeamUpModalCard")
-        self.card.setFixedWidth(460)
-        self.card.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
+        self.card.setFixedWidth(480)
+        self.card.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         self.card.setStyleSheet("""
 QFrame#TeamUpModalCard {
     background-color: #FFFFFF;
@@ -170,7 +170,9 @@ QTextEdit:focus {
             if message:
                 lbl_msg = QLabel(message)
                 lbl_msg.setWordWrap(True)
-                lbl_msg.setStyleSheet("font-size: 13px; color: #334155; line-height: 145%; background: transparent;")
+                lbl_msg.setMinimumWidth(420)
+                lbl_msg.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.MinimumExpanding)
+                lbl_msg.setStyleSheet("font-size: 13px; color: #334155; background: transparent;")
                 c_layout.addWidget(lbl_msg)
 
         c_layout.addSpacing(4)

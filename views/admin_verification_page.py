@@ -6,28 +6,34 @@ from PySide6.QtGui import QPixmap, QPainter, QPainterPath
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, 
                                QLabel, QPushButton, QFrame, QScrollArea)
 import config
+import file_storage
 from database import db, repository
 from views.admin_sidebar import AdminSidebar
 
 
 def resolve_poster_path(post):
-    """Mencari path berkas poster asli kompetisi."""
+    """Mencari path berkas poster asli kompetisi:
+    1. Folder unggahan lokal user (file_storage)
+    2. Folder assets/poster/ bawaan aplikasi
+    3. Pemetaan cerdas kata kunci judul kompetisi
+    """
     poster_dir = os.path.join(config.ASSETS_DIR, "poster")
-    
-    # 1. Cek file poster yang tersimpan
-    poster_nama = post.get("poster") or ""
+    unggah_dir = file_storage.folder_jenis("poster")
+
+    poster_nama = post.get("poster") or post.get("gambar") or ""
     if isinstance(poster_nama, list) and poster_nama:
         poster_nama = poster_nama[0]
-    
+
     if poster_nama:
-        path = os.path.join(poster_dir, poster_nama)
-        if os.path.exists(path):
-            return path
-        base = os.path.splitext(poster_nama)[0]
-        for ext in (".jpg", ".png", ".jpeg", ".webp"):
-            alt = os.path.join(poster_dir, base + ext)
-            if os.path.exists(alt):
-                return alt
+        for base_dir in (unggah_dir, poster_dir):
+            path = os.path.join(base_dir, poster_nama)
+            if os.path.exists(path):
+                return path
+            base = os.path.splitext(poster_nama)[0]
+            for ext in (".jpg", ".png", ".jpeg", ".webp"):
+                alt = os.path.join(base_dir, base + ext)
+                if os.path.exists(alt):
+                    return alt
 
     # 2. Pemetaan cerdas berdasarkan kata kunci judul kompetisi
     judul = (post.get("judul") or "").lower()
@@ -88,6 +94,7 @@ class AdminVerificationPage(QWidget):
     dashboard_clicked = Signal()
     riwayat_clicked = Signal()
     logout_clicked = Signal()
+    bantuan_clicked = Signal()
 
     def __init__(self):
         super().__init__()
@@ -102,6 +109,7 @@ class AdminVerificationPage(QWidget):
         self.sidebar.dashboard_clicked.connect(self.dashboard_clicked.emit)
         self.sidebar.riwayat_clicked.connect(self.riwayat_clicked.emit)
         self.sidebar.logout_clicked.connect(self.logout_clicked.emit)
+        self.sidebar.bantuan_clicked.connect(self.bantuan_clicked.emit)
         root_layout.addWidget(self.sidebar)
 
         # 2. Konten Utama (Kanan)

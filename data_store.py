@@ -302,6 +302,17 @@ except Exception as _e:
     print(f"[DATA_STORE] Inisialisasi basis data: {_e}")
 
 
+def segarkan_dari_db():
+    """Muat ulang katalog lomba, postingan, dan notifikasi dari SQLite agar perubahan dari aplikasi admin langsung terlihat."""
+    global lomba_list, postingan_list, notifikasi_list
+    try:
+        lomba_list = repository.muat_lomba()
+        postingan_list = repository.muat_postingan()
+        notifikasi_list = repository.muat_notifikasi()
+    except Exception as _e:
+        print(f"[DATA_STORE] Gagal menyegarkan data: {_e}")
+
+
 
 def find_user(email, password):
     kandidat = next((u for u in users if u["email"].lower() == email.lower()), None)
