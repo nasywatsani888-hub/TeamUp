@@ -18,7 +18,7 @@ except ImportError:
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QDialog, QStackedWidget
 
 import config
 import styles
@@ -31,6 +31,10 @@ import penanganan_error
 from database import repository
 from views.admin_login_page import AdminLoginPage
 from views.admin_dashboard_page import AdminDashboardPage
+from views.admin_verification_page import AdminVerificationPage
+from views.admin_review_detail_page import AdminReviewDetailPage
+from views.admin_history_page import AdminHistoryPage
+from views.admin_dialogs import AdminModalDialog
 from views.splash_page import SplashPage
 
 
@@ -65,25 +69,60 @@ class AdminMainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
 
+        # Inisialisasi seluruh halaman panel administrator
         self.login_page = AdminLoginPage()
         self.dashboard_page = AdminDashboardPage()
+        self.antrian_page = AdminVerificationPage()
+        self.detail_review_page = AdminReviewDetailPage()
+        self.riwayat_page = AdminHistoryPage()
         self.splash_page = SplashPage()
 
-        self.stack.addWidget(self.login_page)
-        self.stack.addWidget(self.dashboard_page)
-        self.stack.addWidget(self.splash_page)
+        for page in (self.login_page, self.dashboard_page, self.antrian_page,
+                     self.detail_review_page, self.riwayat_page, self.splash_page):
+            self.stack.addWidget(page)
 
         # Hubungkan sinyal navigasi
-        self.login_page.admin_login_success.connect(self.handle_login_success)
-        self.dashboard_page.logout_clicked.connect(self.handle_logout)
+        self.connect_signals()
 
         # Tampilkan halaman login pertama kali
         self.show_page(self.login_page)
+
+    def connect_signals(self):
+        # 1. Login
+        self.login_page.admin_login_success.connect(self.handle_login_success)
+
+        # 2. Dashboard
+        self.dashboard_page.antrian_clicked.connect(lambda: self.show_page(self.antrian_page))
+        self.dashboard_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
+        self.dashboard_page.logout_clicked.connect(self.handle_logout)
+
+        # 3. Antrian Verifikasi
+        self.antrian_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
+        self.antrian_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
+        self.antrian_page.logout_clicked.connect(self.handle_logout)
+        self.antrian_page.tinjau_clicked.connect(self.handle_tinjau_lomba)
+
+        # 4. Detail Tinjauan Lomba
+        self.detail_review_page.back_clicked.connect(lambda: self.show_page(self.antrian_page))
+        self.detail_review_page.action_completed.connect(lambda: self.show_page(self.antrian_page))
+        self.detail_review_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
+        self.detail_review_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
+        self.detail_review_page.logout_clicked.connect(self.handle_logout)
+
+        # 5. Riwayat Verifikasi
+        self.riwayat_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
+        self.riwayat_page.antrian_clicked.connect(lambda: self.show_page(self.antrian_page))
+        self.riwayat_page.logout_clicked.connect(self.handle_logout)
+        self.riwayat_page.tinjau_clicked.connect(self.handle_tinjau_lomba)
 
     def show_page(self, page):
         self.stack.setCurrentWidget(page)
         if hasattr(page, "on_show"):
             page.on_show()
+
+    def handle_tinjau_lomba(self, post):
+        self.detail_review_page.load_post(post)
+        self.show_page(self.detail_review_page)
 
     def closeEvent(self, event):
         """Simpan ukuran jendela saat ditutup agar konsisten saat dibuka kembali."""
@@ -101,14 +140,16 @@ class AdminMainWindow(QMainWindow):
         self.show_page(self.dashboard_page)
 
     def handle_logout(self):
-        reply = QMessageBox.question(
-            self,
-            "Konfirmasi Keluar",
-            "Apakah Anda yakin ingin keluar dari Panel Administrator?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+        dlg = AdminModalDialog(
+            mode="logout",
+            title="Konfirmasi Keluar",
+            subtitle="Sesi administrator akan berakhir",
+            message="Apakah Anda yakin ingin keluar dari Panel Administrator TeamUp?",
+            confirm_text="Ya, Keluar",
+            cancel_text="Batal",
+            parent=self
         )
-        if reply == QMessageBox.StandardButton.Yes:
+        if dlg.exec() == QDialog.DialogCode.Accepted:
             data_store.current_user = None
             helpers.clear_image_cache()
             gc.collect()
