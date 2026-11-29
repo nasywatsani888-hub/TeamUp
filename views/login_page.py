@@ -20,7 +20,6 @@ class LoginPage(AuthPage):
     # Halaman hanya MENGIRIM signal; MainWindow yang menentukan navigasi
     login_success = Signal(dict)
     forgot_password_clicked = Signal()
-    admin_login_clicked = Signal()
 
     def __init__(self):
         super().__init__()
@@ -85,13 +84,9 @@ QPushButton:disabled {{ background-color: {config.COLOR_PRIMARY_HOVER}; color: r
         self.login_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.form_layout.addWidget(self.login_button, alignment=Qt.AlignmentFlag.AlignHCenter)
 
-        self.admin_button = helpers.make_link_button("Login Sebagai Admin", size=13, bold=False)
-        self.right_layout.addWidget(self.admin_button, alignment=Qt.AlignmentFlag.AlignRight)
-
         # Signal & Slot: tombol (clicked) -> listener
         self.login_button.clicked.connect(self.handle_login)
         self.forgot_button.clicked.connect(self.forgot_password_clicked)
-        self.admin_button.clicked.connect(self.admin_login_clicked)
 
     def handle_login(self):
         email = self.email_input.text().strip()

@@ -38,3 +38,6 @@ HELP_HOURS = "Setiap hari, 08.00 - 20.00 WIB"
 
 # Warna link (mis. "Link pendaftaran" di Detail Lomba) -- ubah kode hex di sini
 COLOR_LINK = "#000000"
+
+# Daftar Akun Administrator Resmi
+ADMIN_EMAILS = ("admin@teamup.com",)

@@ -99,7 +99,6 @@ class MainWindow(QMainWindow):
         # Masuk
         self.login_page.login_success.connect(self.handle_login_success)
         self.login_page.forgot_password_clicked.connect(lambda: self.show_page(self.forgot_page))
-        self.login_page.admin_login_clicked.connect(self.handle_admin_login)
 
         # Daftar -> Berhasil -> Lengkapi Biodata -> Beranda
         self.register_page.register_success.connect(self.handle_register_success)
@@ -160,9 +159,6 @@ class MainWindow(QMainWindow):
             teks = pesan                                  # tidak ada kode: tidak terdaftar / terlalu sering meminta
         QMessageBox.information(self, "Simulasi Email", teks)
         self.show_page(self.otp_page)
-
-    def handle_admin_login(self):
-        QMessageBox.information(self, "Login Sebagai Admin", "Halaman admin akan dibuat di tahap berikutnya.")
 
     def handle_logout(self):
         # Konfirmasi "Yakin mau keluar?" sudah dijawab di DashboardPage; di sini tinggal keluar

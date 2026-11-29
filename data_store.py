@@ -8,6 +8,20 @@ from database import db, repository, sandi
 
 users = [
     {
+        "nama": "Administrator TeamUp",
+        "email": "admin@teamup.com",
+        "password": "AdminTeamUp2026!",
+        "username": "admin",
+        "prodi": "Sistem Informasi",
+        "universitas": "TeamUp HQ",
+        "domisili": "Yogyakarta",
+        "bio": "Administrator Utama Sistem TeamUp",
+        "keahlian": ["Administrator", "System Security"],
+        "instagram": "",
+        "pengalaman": [],
+        "foto": "",
+    },
+    {
         "nama": "Pengguna Demo",
         "email": "demo@teamup.com",
         "password": "demo1234",

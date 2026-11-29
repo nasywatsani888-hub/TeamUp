@@ -1,0 +1,139 @@
+# main_admin.py — Titik Masuk Aplikasi Mandiri Khusus Administrator TeamUp
+import gc
+import os
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+import sys
+
+# Pastikan folder proyek ada di sys.path
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+# Muat variabel lingkungan (.env) untuk kunci HMAC dan konfigurasi
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(BASE_DIR, ".env"))
+except ImportError:
+    pass
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFontDatabase
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
+
+import config
+import styles
+import data_store
+import disk_cache
+import file_storage
+import helpers
+import settings_store
+import penanganan_error
+from database import repository
+from views.admin_login_page import AdminLoginPage
+from views.admin_dashboard_page import AdminDashboardPage
+from views.splash_page import SplashPage
+
+
+def load_fonts():
+    """Muat font dari folder assets jika ada."""
+    fonts_dir = os.path.join(config.ASSETS_DIR, "fonts")
+    if os.path.isdir(fonts_dir):
+        for filename in os.listdir(fonts_dir):
+            if filename.lower().endswith(".ttf"):
+                QFontDatabase.addApplicationFont(os.path.join(fonts_dir, filename))
+
+
+def siapkan_penyimpanan():
+    """Pertemuan 11 — persiapan penyimpanan lokal, cache, migrasi, dan konfigurasi."""
+    file_storage.siapkan_folder()
+    disk_cache.bersihkan()
+    repository.amankan_kontak_lama()
+    if settings_store.ambil("ingat_email"):
+        data_store.remembered_email = settings_store.ambil("email_terakhir")
+
+
+class AdminMainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(config.APP_NAME)
+        # Ukuran jendela terakhir diingat di pengaturan.json (sama seperti aplikasi user)
+        self.resize(max(config.WINDOW_MIN_WIDTH, settings_store.ambil("jendela_lebar")),
+                    max(config.WINDOW_MIN_HEIGHT, settings_store.ambil("jendela_tinggi")))
+        self.setMinimumSize(config.WINDOW_MIN_WIDTH, config.WINDOW_MIN_HEIGHT)
+
+        # Stacked Widget untuk navigasi halaman admin
+        self.stack = QStackedWidget()
+        self.setCentralWidget(self.stack)
+
+        self.login_page = AdminLoginPage()
+        self.dashboard_page = AdminDashboardPage()
+        self.splash_page = SplashPage()
+
+        self.stack.addWidget(self.login_page)
+        self.stack.addWidget(self.dashboard_page)
+        self.stack.addWidget(self.splash_page)
+
+        # Hubungkan sinyal navigasi
+        self.login_page.admin_login_success.connect(self.handle_login_success)
+        self.dashboard_page.logout_clicked.connect(self.handle_logout)
+
+        # Tampilkan halaman login pertama kali
+        self.show_page(self.login_page)
+
+    def show_page(self, page):
+        self.stack.setCurrentWidget(page)
+        if hasattr(page, "on_show"):
+            page.on_show()
+
+    def closeEvent(self, event):
+        """Simpan ukuran jendela saat ditutup agar konsisten saat dibuka kembali."""
+        self.simpan_ukuran_jendela()
+        super().closeEvent(event)
+
+    def simpan_ukuran_jendela(self):
+        """Simpan ukuran jendela normal/maksimal ke pengaturan.json."""
+        ukuran = self.normalGeometry().size() if self.isMaximized() else self.size()
+        settings_store.atur_banyak(jendela_lebar=ukuran.width(), jendela_tinggi=ukuran.height(),
+                                   jendela_maksimal=self.isMaximized())
+
+    def handle_login_success(self, user_data):
+        data_store.current_user = user_data
+        self.show_page(self.dashboard_page)
+
+    def handle_logout(self):
+        reply = QMessageBox.question(
+            self,
+            "Konfirmasi Keluar",
+            "Apakah Anda yakin ingin keluar dari Panel Administrator?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            data_store.current_user = None
+            helpers.clear_image_cache()
+            gc.collect()
+            self.show_page(self.splash_page)
+            QTimer.singleShot(1500, lambda: self.show_page(self.login_page))
+
+
+def main():
+    app = QApplication(sys.argv)
+    penanganan_error.pasang_penanganan_global(app)
+    load_fonts()
+    app.setStyleSheet(styles.APP_STYLE)
+    siapkan_penyimpanan()
+
+    # Pisahkan log agar tidak bentrok dengan aplikasi pengguna di Windows
+    admin_log_path = os.path.join(penanganan_error.folder_log(), "teamup_admin.log")
+    penanganan_error.setup_logging(log_file=admin_log_path)
+
+    window = AdminMainWindow()
+    if settings_store.ambil("jendela_maksimal"):
+        window.showMaximized()
+    else:
+        window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
