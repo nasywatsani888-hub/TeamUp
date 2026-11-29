@@ -132,7 +132,15 @@ QPushButton:hover { background-color: #FEE2E2; color: #DC2626; }
         self.btn_bantuan.setIcon(make_phone_icon(16, "#0F2E6B"))
         self.btn_bantuan.setFixedHeight(38)
         self.btn_bantuan.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_bantuan.setStyleSheet("""
+        if active_menu == "bantuan":
+            self.btn_bantuan.setStyleSheet("""
+QPushButton {
+    background-color: #FFB300; color: #0F172A; font-weight: bold; font-size: 13px;
+    border-radius: 19px; border: none; padding-left: 12px;
+}
+""")
+        else:
+            self.btn_bantuan.setStyleSheet("""
 QPushButton {
     background-color: #FFFFFF; color: #0F172A; font-weight: bold; font-size: 13px;
     border-radius: 19px; border: none; padding-left: 12px;

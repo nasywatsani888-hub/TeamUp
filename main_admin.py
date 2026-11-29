@@ -34,6 +34,7 @@ from views.admin_dashboard_page import AdminDashboardPage
 from views.admin_verification_page import AdminVerificationPage
 from views.admin_review_detail_page import AdminReviewDetailPage
 from views.admin_history_page import AdminHistoryPage
+from views.admin_help_page import AdminHelpPage
 from views.admin_dialogs import AdminModalDialog
 from views.splash_page import SplashPage
 
@@ -75,10 +76,12 @@ class AdminMainWindow(QMainWindow):
         self.antrian_page = AdminVerificationPage()
         self.detail_review_page = AdminReviewDetailPage()
         self.riwayat_page = AdminHistoryPage()
+        self.help_page = AdminHelpPage()
         self.splash_page = SplashPage()
 
         for page in (self.login_page, self.dashboard_page, self.antrian_page,
-                     self.detail_review_page, self.riwayat_page, self.splash_page):
+                     self.detail_review_page, self.riwayat_page, self.help_page,
+                     self.splash_page):
             self.stack.addWidget(page)
 
         # Hubungkan sinyal navigasi
@@ -119,6 +122,13 @@ class AdminMainWindow(QMainWindow):
         self.riwayat_page.bantuan_clicked.connect(self.handle_bantuan)
         self.riwayat_page.tinjau_clicked.connect(self.handle_tinjau_lomba)
 
+        # 6. Pusat Bantuan (Help Page)
+        self.help_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
+        self.help_page.antrian_clicked.connect(lambda: self.show_page(self.antrian_page))
+        self.help_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
+        self.help_page.logout_clicked.connect(self.handle_logout)
+        self.help_page.cancel_clicked.connect(self.handle_bantuan_batal)
+
     def show_page(self, page):
         self.stack.setCurrentWidget(page)
         if hasattr(page, "on_show"):
@@ -141,21 +151,14 @@ class AdminMainWindow(QMainWindow):
                                    admin_jendela_maksimal=self.isMaximized())
 
     def handle_bantuan(self):
-        dlg = AdminModalDialog(
-            mode="info",
-            title="Pusat Bantuan Administrator",
-            subtitle="Panduan verifikasi & kontak dukungan teknis",
-            message=(
-                "• Gunakan menu Antrian Verifikasi untuk meninjau pengajuan lomba baru.\n"
-                "• Klik 'Setujui' untuk mempublikasikan lomba langsung ke Beranda User.\n"
-                "• Klik 'Minta revisi' atau 'Tolak' dengan catatan yang jelas bagi pengunggah.\n\n"
-                "Dukungan Teknis: support@teamup.com"
-            ),
-            confirm_text="Mengerti",
-            cancel_text="",
-            parent=self
-        )
-        dlg.exec()
+        self.previous_page = self.stack.currentWidget()
+        self.show_page(self.help_page)
+
+    def handle_bantuan_batal(self):
+        kembali_ke = getattr(self, "previous_page", self.dashboard_page)
+        if kembali_ke == self.help_page or kembali_ke == self.login_page:
+            kembali_ke = self.dashboard_page
+        self.show_page(kembali_ke)
 
     def handle_login_success(self, user_data):
         data_store.current_user = user_data
