@@ -109,9 +109,8 @@ class OtpPage(AuthPage):
             self.boxes[index - 1].setFocus()
 
     def handle_send(self):
-        code = ""
-        for box in self.boxes:
-            code += box.text()
+        b = self.boxes
+        code = f"{b[0].text()}{b[1].text()}{b[2].text()}{b[3].text()}" if len(b) >= 4 else ""
         if len(code) < 4:
             helpers.show_error(self.message_label, "Mohon lengkapi 4 digit kode OTP.")
             return

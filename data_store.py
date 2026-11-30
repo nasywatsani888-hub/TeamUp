@@ -1,6 +1,7 @@
 # data_store.py — data SEMENTARA di memori (tanpa database)
 # Data hilang saat aplikasi ditutup. Database baru dipakai di pertemuan 9.
 from datetime import date
+import threading
 import hak_akses
 import keamanan_akun
 import penanganan_error
@@ -291,19 +292,23 @@ reset_email = ""         # email yang sedang reset password
 otp_code = ""            # (tidak dipakai lagi) kode OTP TIDAK disimpan di memori; hanya hash-nya di keamanan_akun
 
 # ---------- Jembatan ke SQLite & Indeks O(1) (Pertemuan 10) ----------
+_store_lock = threading.Lock()
 _users_by_email = {}
+_users_by_username = {}
 
 
 def _bangun_indeks_user():
-    """Membangun indeks hash map O(1) untuk pencarian user berdasarkan email."""
-    global _users_by_email
-    _users_by_email = {u["email"].lower(): u for u in users if u.get("email")}
+    """Membangun indeks hash map O(1) untuk pencarian user berdasarkan email dan username."""
+    global _users_by_email, _users_by_username
+    with _store_lock:
+        _users_by_email = {u["email"].lower(): u for u in users if u.get("email")}
+        _users_by_username = {u["username"].lower(): u for u in users if u.get("username")}
 
 
 def inisialisasi_data_store():
     """Inisialisasi basis data dan muat koleksi awal ke memori secara atomic.
     Menggunakan variabel lokal sebelum menimpa global agar tidak meninggalkan state parsial jika gagal."""
-    global users, _users_by_email, lomba_list, postingan_list, notifikasi_list
+    global users, _users_by_email, _users_by_username, lomba_list, postingan_list, notifikasi_list
     try:
         from database.seeder import seed_database
         seed_database()
@@ -311,13 +316,16 @@ def inisialisasi_data_store():
         l = repository.muat_lomba()
         p = repository.muat_postingan()
         n = repository.muat_notifikasi()
-        new_index = {user["email"].lower(): user for user in u if user.get("email")}
-        # Atomic assignment: hanya diterapkan jika seluruh pemanggilan dan indeks berhasil
-        users = u
-        _users_by_email = new_index
-        lomba_list = l
-        postingan_list = p
-        notifikasi_list = n
+        new_email_index = {user["email"].lower(): user for user in u if user.get("email")}
+        new_username_index = {user["username"].lower(): user for user in u if user.get("username")}
+        # [Bug #001, #002]: Atomic snapshot publication di bawah perlindungan lock
+        with _store_lock:
+            users = u
+            _users_by_email = new_email_index
+            _users_by_username = new_username_index
+            lomba_list = l
+            postingan_list = p
+            notifikasi_list = n
         return True
     except Exception as _e:
         penanganan_error.laporkan(_e, "inisialisasi_data_store")
@@ -332,10 +340,11 @@ def segarkan_dari_db():
         l = repository.muat_lomba()
         p = repository.muat_postingan()
         n = repository.muat_notifikasi()
-        # Atomic assignment
-        lomba_list = l
-        postingan_list = p
-        notifikasi_list = n
+        # [Bug #002]: Atomic assignment di bawah perlindungan lock
+        with _store_lock:
+            lomba_list = l
+            postingan_list = p
+            notifikasi_list = n
         return True
     except Exception as _e:
         penanganan_error.laporkan(_e, "segarkan_dari_db")
@@ -368,15 +377,16 @@ def get_user(email):
 def email_exists(email):
     if not email:
         return False
-    if email.lower() in _users_by_email:
-        return True
-    return any(u.get("email", "").lower() == email.lower() for u in users)
+    return email.strip().lower() in _users_by_email
 
 
 def username_exists(username, except_user=None):
-    for user in users:
-        if user is not except_user and user["username"].lower() == username.lower():
-            return True
+    if not username:
+        return False
+    target = username.strip().lower()
+    u = _users_by_username.get(target)
+    if u is not None:
+        return u is not except_user
     return False
 
 
@@ -483,7 +493,8 @@ def get_upcoming(count):
     if count <= 0:
         return []
     import heapq
-    return heapq.nsmallest(count, lomba_list, key=lambda lomba: lomba.get("sisa_hari", 0))
+    # [Bug #005]: Gunakan default 999999 agar kompetisi tanpa sisa_hari tidak diurutkan paling awal
+    return heapq.nsmallest(count, lomba_list, key=lambda lomba: lomba.get("sisa_hari", 999999))
 
 
 def add_to_history(lomba_id):
@@ -698,7 +709,9 @@ def hitung_postingan():
 def get_notifikasi(hanya_belum_dibaca=False):
     """Notifikasi terbaru di atas. hanya_belum_dibaca=True -> untuk tab 'Belum dibaca'."""
     hasil = [n for n in notifikasi_list if _milik_saya(n) and not (hanya_belum_dibaca and n["dibaca"])]
-    return sorted(hasil, key=lambda n: n["menit_lalu"])
+    # [Bug #023]: In-place sort untuk menghemat alokasi list ganda
+    hasil.sort(key=lambda n: n["menit_lalu"])
+    return hasil
 
 
 def get_notifikasi_by_id(notif_id):
@@ -717,11 +730,11 @@ def tandai_dibaca(notif_id):
     except Exception as e:
         penanganan_error.laporkan(e, "tandai_dibaca")     # dicatat ke log; layar tidak berubah
         return False
+    # [Bug #006]: Keberhasilan update database adalah sumber kebenaran utama
     notif = get_notifikasi_by_id(notif_id)
     if notif is not None:
         notif["dibaca"] = True
-        return True
-    return False
+    return True
 
 
 def get_history():

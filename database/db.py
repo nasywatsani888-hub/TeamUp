@@ -94,14 +94,18 @@ def init_db():
         schema_sql = f.read()
 
     # Bersihkan file jika ukuran 0-byte (sering terjadi saat pembuatan gagal atau transfer git corrupt)
+    # [Bug #008]: Hanya bersihkan jika tidak ada berkas WAL dengan transaksi committed
     if os.path.exists(DB_PATH) and os.path.getsize(DB_PATH) == 0:
-        for akhiran in ("", "-wal", "-shm"):
-            berkas = DB_PATH + akhiran
-            if os.path.exists(berkas):
-                try:
-                    os.remove(berkas)
-                except OSError:
-                    pass
+        wal_path = DB_PATH + "-wal"
+        wal_berisi = os.path.exists(wal_path) and os.path.getsize(wal_path) > 0
+        if not wal_berisi:
+            for akhiran in ("", "-wal", "-shm"):
+                berkas = DB_PATH + akhiran
+                if os.path.exists(berkas):
+                    try:
+                        os.remove(berkas)
+                    except OSError:
+                        pass
 
     terkorupsi = False
     try:
@@ -183,14 +187,21 @@ def init_db():
     return hasil
 
 
-def query_all(sql, params=()):
+def query_all(sql, params=(), limit=None):
     """
     Jalankan SELECT dan kembalikan semua baris sebagai list of dict.
-    [Bug #043, #044]: Mengiterasi kursor secara langsung tanpa intermediate list fetchall()
-    sehingga menghemat alokasi memori ganda.
+    [Bug #043, #044, #009]: Mengiterasi kursor secara langsung tanpa intermediate list fetchall()
+    dan mendukung batasan baris jika ditentukan.
     """
     with koneksi() as conn:
         cursor = conn.execute(sql, params)
+        if limit is not None and limit > 0:
+            hasil = []
+            for idx, row in enumerate(cursor):
+                if idx >= limit:
+                    break
+                hasil.append(dict(row))
+            return hasil
         return [dict(row) for row in cursor]
 
 

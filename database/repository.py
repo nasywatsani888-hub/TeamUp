@@ -293,9 +293,10 @@ def _baca_kontak(nilai):
 
 def amankan_kontak_lama(batch_size=100):
     """
-    [Bug #011, #048]: Migrasi bertahap (keyset pagination berbasis ID) untuk mengenkripsi kontak lama.
+    [Bug #011, #048, #012]: Migrasi bertahap (keyset pagination berbasis ID) untuk mengenkripsi kontak lama.
     Memori stabil pada batas O(batch_size) terlepas dari jutaan total baris database.
     """
+    batch_size = max(1, int(batch_size or 100))
     total_diperbarui = 0
     last_id = 0
     while True:
@@ -580,8 +581,12 @@ def muat_riwayat(email, limit=None, offset=0):
                "ORDER BY r.dibuka_pada DESC, r.id DESC")
         params = [email]
         if limit is not None:
+            lim = int(limit)
+            off = max(0, int(offset or 0))
+            if lim <= 0:
+                return []
             sql += " LIMIT ? OFFSET ?"
-            params.extend([int(limit), int(offset)])
+            params.extend([lim, off])
 
         cur = c.execute(sql, params)
         return [r["lomba_id"] for r in cur]
