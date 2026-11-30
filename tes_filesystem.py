@@ -25,6 +25,13 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
+
+def _baca(path):
+    """Baca seluruh berkas sebagai bytes dan LANGSUNG tutup handle-nya (di Windows handle yang
+    terbuka mengunci berkas, sehingga pembersihan folder sementara bisa gagal)."""
+    with open(path, "rb") as f:
+        return f.read()
+
 import disk_cache
 import enkripsi
 import file_storage
@@ -98,7 +105,7 @@ def uji_file_storage():
 
     nama1 = fs.simpan_berkas(pdf, "poster")
     nama2 = fs.simpan_berkas(pdf, "poster")
-    cek("simpan_berkas: isi tersalin sama persis", open(fs.path_berkas("poster", nama1), "rb").read() == open(pdf, "rb").read())
+    cek("simpan_berkas: isi tersalin sama persis", _baca(fs.path_berkas("poster", nama1)) == _baca(pdf))
     cek("simpan_berkas: dua berkas bernama sama tidak saling menimpa", nama1 != nama2 and fs.berkas_ada("poster", nama2))
     cek("simpan_berkas: tidak meninggalkan berkas .tmp", sisa_tmp(fs.folder_jenis("poster")) == [])
     try:
@@ -279,7 +286,7 @@ def uji_enkripsi():
     token_baru = e.enkripsi_teks("0812-BARU")
     cek("data lama (kunci.key) tetap terbuka setelah .env diaktifkan", e.dekripsi_teks(teks_lama) == "0812-LAMA")
     e.dekripsi_berkas(berkas_lama + ".enc", berkas_lama + ".hasil")
-    cek("berkas lama tetap terbuka setelah .env diaktifkan", open(berkas_lama + ".hasil", "rb").read() == open(berkas_lama, "rb").read())
+    cek("berkas lama tetap terbuka setelah .env diaktifkan", _baca(berkas_lama + ".hasil") == _baca(berkas_lama))
     cek("data baru dienkripsi dengan kunci .env & terbuka", e.dekripsi_teks(token_baru) == "0812-BARU")
     os.environ["HMAC_SECRET_KEY"] = "kunci-teks-biasa-yang-cukup-panjang-123456"
     e.gunakan_kunci(None)
@@ -296,11 +303,11 @@ def uji_enkripsi():
     enc, hasil = asal + ".enc", asal + ".hasil"
     e.enkripsi_berkas(asal, enc)
     cek("berkas terenkripsi = ukuran asli + 52 byte (kepala 20 + tag 32)", os.path.getsize(enc) == os.path.getsize(asal) + 52)
-    cek("isi berkas terenkripsi tidak mengandung data asli", open(asal, "rb").read()[:64] not in open(enc, "rb").read())
+    cek("isi berkas terenkripsi tidak mengandung data asli", _baca(asal)[:64] not in _baca(enc))
     e.dekripsi_berkas(enc, hasil)
-    cek("dekripsi berkas 3 MB: isi identik", open(hasil, "rb").read() == open(asal, "rb").read())
+    cek("dekripsi berkas 3 MB: isi identik", _baca(hasil) == _baca(asal))
 
-    rusak = bytearray(open(enc, "rb").read())
+    rusak = bytearray(_baca(enc))
     rusak[1_500_000] ^= 1
     tulis(enc + ".rusak", bytes(rusak))
     keluaran = os.path.join(TEMP, "enk", "keluaran.bin")
@@ -327,7 +334,7 @@ def uji_enkripsi():
     cek("4 thread mengenkripsi ke tujuan yang sama: tidak ada yang error (.tmp unik)", galat == [])
     kembar = os.path.join(TEMP, "enk", "kembar.hasil")
     e.dekripsi_berkas(tujuan, kembar)
-    cek("hasil balapan tetap utuh & bisa dibuka", open(kembar, "rb").read() == open(asal, "rb").read())
+    cek("hasil balapan tetap utuh & bisa dibuka", _baca(kembar) == _baca(asal))
 
 
 # ========================================================= 5. integrasi DB
@@ -421,12 +428,12 @@ def uji_ui():
     tuj_dok = file_storage.path_berkas("dokumen", "123_surat.pdf.enc")
     kontrol = KontrolPalsu()
     hasil = pf.salin_berkas(kontrol, [(poster, tuj_poster), (dokumen, tuj_dok)])
-    cek("salin_berkas: poster disalin apa adanya", open(tuj_poster, "rb").read() == open(poster, "rb").read())
+    cek("salin_berkas: poster disalin apa adanya", _baca(tuj_poster) == _baca(poster))
     cek("salin_berkas: dokumen (.enc) terenkripsi, bukan salinan polos",
-        open(tuj_dok, "rb").read(4) == enkripsi.MAGIC and open(dokumen, "rb").read()[:32] not in open(tuj_dok, "rb").read())
+        _baca(tuj_dok)[:4] == enkripsi.MAGIC and _baca(dokumen)[:32] not in _baca(tuj_dok))
     buka = os.path.join(TEMP, "form", "buka.pdf")
     enkripsi.dekripsi_berkas(tuj_dok, buka)
-    cek("salin_berkas: dokumen terenkripsi bisa dibuka kembali", open(buka, "rb").read() == open(dokumen, "rb").read())
+    cek("salin_berkas: dokumen terenkripsi bisa dibuka kembali", _baca(buka) == _baca(dokumen))
     cek("salin_berkas: progres naik teratur sampai 100", kontrol.persen == sorted(kontrol.persen) and kontrol.persen[-1] == 100)
     cek("salin_berkas: mengembalikan daftar tujuan", hasil == [tuj_poster, tuj_dok])
 

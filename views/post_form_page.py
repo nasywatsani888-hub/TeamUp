@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QComboBox, QDateEdit, QFileDialog, QFrame, QGridL
                                QProgressBar,
                                QLineEdit, QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget)
 from views.base_page import BasePage
-from views.upload_dialog import DropZone
+from views.upload_dialog import DropZone, pola_filter
 from views.loading_button import LoadingButton
 import config
 import data_store
@@ -103,7 +103,7 @@ class FileField(QWidget):
         self.zone.file_chosen.connect(self.handle_file_chosen)
 
     def handle_browse(self):
-        patterns = " ".join("*" + ext for ext in self.extensions)
+        patterns = pola_filter(self.extensions)
         path, _ = QFileDialog.getOpenFileName(self, "Pilih File", "", f"File ({patterns})")
         if path:
             self.handle_file_chosen(path)
@@ -255,7 +255,7 @@ class PostFormPage(BasePage):
         layout.addWidget(self.message_label)
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
-        self.progress_bar.setFixedWidth(320)
+        self.progress_bar.setMinimumWidth(320)
         self.progress_bar.setTextVisible(False)
         self.progress_bar.setStyleSheet(styles.POST_PROGRESS_STYLE)
         self.progress_bar.hide()

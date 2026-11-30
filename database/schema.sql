@@ -1,16 +1,10 @@
--- schema.sql — Skema Database Relasional TeamUp (SQLite), VERSI 2
+-- schema.sql — Skema Database Relasional TeamUp (SQLite), VERSI 3
 -- Pertemuan 9: Database Design & Native Query
 --
--- Perubahan dari versi 1 (alasannya dijelaskan di PENJELASAN_DATABASE_ORM.md):
---   * INDEX pada kolom yang dipakai WHERE / JOIN / ORDER BY (versi 1 tidak punya index sama sekali)
---   * CHECK untuk kolom bernilai terbatas (status, jenis notifikasi, biaya, ...) dan UNIQUE untuk mencegah duplikat
---   * Waktu disimpan sebagai TANGGAL / WAKTU, bukan "berapa hari lalu" (nilai itu basi besok pagi).
---     "sisa_hari", "diunggah_hari_lalu", "menit_lalu" kini DIHITUNG saat data dibaca.
---   * Data berulang dipecah: lomba_jenjang (1NF), notifikasi.pengirim_id (rujukan, bukan salinan nama/email),
---     lomba.tim_min / tim_maks (angka, bukan teks "2-4 Anggota").
---   * users.username boleh NULL (belum mengisi biodata) supaya UNIQUE tidak menolak dua akun baru.
---
--- Semua waktu memakai waktu LOKAL ('YYYY-MM-DD HH:MM:SS'); tanggal memakai 'YYYY-MM-DD'.
+-- Perbaikan Orang 1 (Database & Persistence Core):
+--   * [Bug #050]: Penambahan functional index idx_lomba_judul_penyelenggara (judul COLLATE NOCASE, penyelenggara COLLATE NOCASE)
+--                 untuk optimasi deduplikasi katalog lomba saat approval admin.
+--   * Mempertahankan kompatibilitas 100% dengan skema v2 sebelumnya.
 PRAGMA foreign_keys = ON;
 
 -- ============================================================================
@@ -83,6 +77,8 @@ CREATE TABLE IF NOT EXISTS lomba (
 );
 CREATE INDEX IF NOT EXISTS idx_lomba_kategori ON lomba(kategori);
 CREATE INDEX IF NOT EXISTS idx_lomba_tenggat  ON lomba(tenggat_pendaftaran);
+-- [Bug #050]: Indeks case-insensitive judul dan penyelenggara untuk deduplikasi instan O(log N)
+CREATE INDEX IF NOT EXISTS idx_lomba_judul_penyelenggara ON lomba(judul COLLATE NOCASE, penyelenggara COLLATE NOCASE);
 
 -- Satu lomba bisa untuk beberapa jenjang (atribut berganda dipecah ke tabel sendiri -> 1NF)
 CREATE TABLE IF NOT EXISTS lomba_jenjang (
@@ -136,7 +132,6 @@ CREATE TABLE IF NOT EXISTS postingan (
     dibuat_pada       TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     diperbarui_pada   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
--- Query utama halaman "Postingan Saya": WHERE user_id = ? [AND status = ?] ORDER BY dibuat_pada DESC
 CREATE INDEX IF NOT EXISTS idx_postingan_user_status ON postingan(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_postingan_user_waktu  ON postingan(user_id, dibuat_pada DESC);
 

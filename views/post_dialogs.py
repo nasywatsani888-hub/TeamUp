@@ -13,7 +13,7 @@ def make_card(dialog, width, height, card_style):
     """Kerangka dialog tanpa bingkai: kartu putih bergaya + bayangan. Mengembalikan layout isi kartu."""
     dialog.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
     dialog.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-    dialog.setFixedSize(width, height)
+    dialog.setMinimumSize(width, height)
     outer = QVBoxLayout(dialog)
     outer.setContentsMargins(20, 20, 20, 20)   # ruang untuk bayangan
     card = QFrame()

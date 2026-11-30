@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
+import warnings
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
@@ -43,8 +44,8 @@ class TestTeamUpCRUD(unittest.TestCase):
             if os.path.exists(path):
                 try:
                     os.remove(path)
-                except Exception:
-                    pass
+                except OSError as e:   # hanya galat berkas; jangan telan error lain
+                    warnings.warn(f"Gagal menghapus berkas temporer {path}: {e}")
 
     # =========================================================================
     # 1. PENGUJIAN USER & AUTENTIKASI (CREATE, READ, HASH PASSWORD)

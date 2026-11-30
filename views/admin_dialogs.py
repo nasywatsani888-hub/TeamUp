@@ -99,8 +99,9 @@ class AdminModalDialog(QDialog):
         # Kartu putih di tengah
         self.card = QFrame()
         self.card.setObjectName("TeamUpModalCard")
-        self.card.setFixedWidth(480)
-        self.card.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.card.setMinimumWidth(320)
+        self.card.setMaximumWidth(480)
+        self.card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.card.setStyleSheet("""
 QFrame#TeamUpModalCard {
     background-color: #FFFFFF;
@@ -144,7 +145,7 @@ QFrame#TeamUpModalCard {
             self.input_edit.setPlaceholderText(placeholder)
             if default_text:
                 self.input_edit.setPlainText(default_text)
-            self.input_edit.setFixedHeight(96)
+            self.input_edit.setMinimumHeight(96)
             self.input_edit.setStyleSheet("""
 QTextEdit {
     background-color: #F8FAFC;
@@ -170,7 +171,7 @@ QTextEdit:focus {
             if message:
                 lbl_msg = QLabel(message)
                 lbl_msg.setWordWrap(True)
-                lbl_msg.setMinimumWidth(420)
+                lbl_msg.setMinimumWidth(280)
                 lbl_msg.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.MinimumExpanding)
                 lbl_msg.setStyleSheet("font-size: 13px; color: #334155; background: transparent;")
                 c_layout.addWidget(lbl_msg)
@@ -184,7 +185,7 @@ QTextEdit:focus {
 
         if cancel_text:
             btn_cancel = QPushButton(cancel_text)
-            btn_cancel.setFixedSize(104, 38)
+            btn_cancel.setMinimumSize(104, 38)
             btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_cancel.setStyleSheet("""
 QPushButton {
@@ -213,7 +214,7 @@ QPushButton:hover {
         bg_c, hov_c = btn_colors.get(mode, ("#0284C7", "#0369A1"))
 
         btn_confirm = QPushButton(confirm_text)
-        btn_confirm.setFixedHeight(38)
+        btn_confirm.setMinimumHeight(38)
         btn_confirm.setMinimumWidth(124)
         btn_confirm.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_confirm.setStyleSheet(f"""
@@ -254,7 +255,8 @@ class ToastNotification(QFrame):
     def __init__(self, parent, title, message="", kind="setujui", duration_ms=3200):
         super().__init__(parent)
         self.setObjectName("TeamUpToast")
-        self.setFixedWidth(360)
+        self.setMinimumWidth(280)
+        self.setMaximumWidth(360)
 
         border_colors = {
             "setujui": "#37C65A",

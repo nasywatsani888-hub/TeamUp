@@ -1,14 +1,14 @@
 # database/sandi.py — hash password (PBKDF2-HMAC-SHA256, hanya modul bawaan Python)
 #
-# Kenapa hash? Begitu data disimpan ke file, password teks asli ikut tersimpan di disk: siapa pun yang
-# menyalin teamup.db bisa membacanya. Hash satu arah + salt acak membuat password tidak bisa dibalik
-# dan dua user dengan password sama tetap punya hash berbeda. (Pendalaman keamanan: Pertemuan 12.)
+# Perbaikan Orang 1 (Database & Persistence Core):
+#   * [Bug #015]: Validasi format pecahan hash sandi secara defensif. Mencegah ValueError / crash
+#                 jika hash tersimpan rusak atau terpotong, dan mengembalikan status verifikasi gagal (False).
 import hashlib
 import hmac
 import secrets
 
 ALGORITMA = "pbkdf2_sha256"
-ITERASI = 120_000   # makin besar makin lambat ditebak; uji otomatis boleh menurunkannya agar cepat
+ITERASI = 120_000   # iterasi standar keamanan PBKDF2
 
 
 def hash_password(teks, iterasi=None):
@@ -23,10 +23,36 @@ def sudah_di_hash(tersimpan):
 
 
 def cocok(tersimpan, masukan):
-    """True kalau 'masukan' sesuai dengan yang tersimpan. Mendukung hash dan (mode memori) teks biasa.
-    compare_digest membandingkan dalam waktu tetap, supaya tidak bocor lewat perbedaan waktu."""
+    """
+    True jika 'masukan' cocok dengan nilai yang tersimpan.
+    Mendukung hash PBKDF2 dan fallback perbandingan waktu-tetap untuk teks biasa.
+    [Bug #015]: Memvalidasi jumlah token dan tipe data sebelum komputasi HMAC/hash.
+    """
     if not sudah_di_hash(tersimpan):
         return hmac.compare_digest(str(tersimpan).encode("utf-8"), str(masukan).encode("utf-8"))
-    _, iterasi, salt, hasil = tersimpan.split("$")
-    kunci = hashlib.pbkdf2_hmac("sha256", masukan.encode("utf-8"), bytes.fromhex(salt), int(iterasi))
-    return hmac.compare_digest(kunci.hex(), hasil)
+
+    # Validasi struktur token hash PBKDF2: algo$iterasi$salt$hasil
+    bagian = tersimpan.split("$")
+    if len(bagian) != 4:
+        return False
+
+    algo, iterasi_str, salt, hasil = bagian
+    if algo != ALGORITMA:
+        return False
+
+    try:
+        iterasi = int(iterasi_str)
+        if iterasi <= 0:
+            return False
+        salt_bytes = bytes.fromhex(salt)
+        if len(salt_bytes) == 0:
+            return False
+    except (ValueError, TypeError):
+        # Format angka iterasi salah atau salt bukan valid hexadecimal
+        return False
+
+    try:
+        kunci = hashlib.pbkdf2_hmac("sha256", masukan.encode("utf-8"), salt_bytes, iterasi)
+        return hmac.compare_digest(kunci.hex(), hasil)
+    except Exception:
+        return False

@@ -6,12 +6,16 @@ from PySide6.QtGui import QColor, QPixmap, QPainter, QPainterPath, QPen, QDeskto
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, 
                                QLabel, QPushButton, QFrame, QDialog)
 import config
+import penanganan_error
 import data_store
 import file_storage
 from database import repository
 from views.admin_sidebar import AdminSidebar
 from views.admin_verification_page import resolve_poster_path
 from views.admin_dialogs import AdminModalDialog, show_toast
+
+
+logger = penanganan_error.dapatkan_logger("admin_review_detail")
 
 
 def make_image_icon(size=32, color="#64748B"):
@@ -92,7 +96,7 @@ class PosterPreviewDialog(QDialog):
         layout.addWidget(lbl_img)
 
         btn_tutup = QPushButton("Tutup Pratinjau")
-        btn_tutup.setFixedHeight(36)
+        btn_tutup.setMinimumHeight(36)
         btn_tutup.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_tutup.setStyleSheet("""
 QPushButton {
@@ -201,7 +205,7 @@ QPushButton:hover { text-decoration: underline; color: #0369A1; }
 
         # Box 1: Poster Lomba (Dapat diklik untuk pratinjau penuh)
         self.box_poster = QFrame()
-        self.box_poster.setFixedHeight(95)
+        self.box_poster.setMinimumHeight(95)
         self.box_poster.setCursor(Qt.CursorShape.PointingHandCursor)
         self.box_poster.setStyleSheet("""
 QFrame {
@@ -226,7 +230,7 @@ QFrame:hover {
 
         # Box 2: Surat Resmi
         self.box_doc = QFrame()
-        self.box_doc.setFixedHeight(95)
+        self.box_doc.setMinimumHeight(95)
         self.box_doc.setCursor(Qt.CursorShape.PointingHandCursor)
         self.box_doc.setStyleSheet("""
 QFrame {
@@ -258,7 +262,7 @@ QFrame:hover {
 
         # Tombol Setujui (Hijau)
         btn_setujui = QPushButton("Setujui")
-        btn_setujui.setFixedHeight(42)
+        btn_setujui.setMinimumHeight(42)
         btn_setujui.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_setujui.setStyleSheet("""
 QPushButton {
@@ -272,7 +276,7 @@ QPushButton:hover { background-color: #238644; }
 
         # Tombol Minta Revisi (Kuning / Oranye)
         btn_revisi = QPushButton("Minta revisi")
-        btn_revisi.setFixedHeight(42)
+        btn_revisi.setMinimumHeight(42)
         btn_revisi.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_revisi.setStyleSheet("""
 QPushButton {
@@ -286,7 +290,7 @@ QPushButton:hover { background-color: #D97706; }
 
         # Tombol Tolak (Merah)
         btn_tolak = QPushButton("Tolak")
-        btn_tolak.setFixedHeight(42)
+        btn_tolak.setMinimumHeight(42)
         btn_tolak.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_tolak.setStyleSheet("""
 QPushButton {
@@ -321,8 +325,8 @@ QPushButton:hover { background-color: #B91C1C; }
                 else:
                     menit = max(1, int((datetime.now() - dt).total_seconds() // 60))
                     waktu_str = f"{menit} menit lalu"
-            except Exception:
-                pass
+            except ValueError:
+                logger.warning("Review admin: format dibuat_pada tidak dikenali: %r", dibuat)
         self.lbl_meta.setText(f"Diajukan oleh {pembuat}   •   {waktu_str}")
 
         self.lbl_kategori.setText(post.get("kategori") or "Umum")

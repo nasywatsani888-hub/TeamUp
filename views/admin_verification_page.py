@@ -1,14 +1,19 @@
 # views/admin_verification_page.py — Halaman Antrian Verifikasi Administrator
 import os
+import sqlite3
 from datetime import datetime
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap, QPainter, QPainterPath
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, 
                                QLabel, QPushButton, QFrame, QScrollArea)
 import config
+import penanganan_error
 import file_storage
 from database import db, repository
 from views.admin_sidebar import AdminSidebar
+
+
+logger = penanganan_error.dapatkan_logger("admin_verification")
 
 
 def resolve_poster_path(post):
@@ -160,6 +165,7 @@ class AdminVerificationPage(QWidget):
 
         # Ambil postingan dengan status 'Ditangguhkan' dari database
         items = []
+        gagal_muat = False
         try:
             with db.koneksi() as conn:
                 cur = conn.cursor()
@@ -173,14 +179,16 @@ class AdminVerificationPage(QWidget):
                 rows = cur.fetchall()
                 for r in rows:
                     items.append(dict(r))
-        except Exception:
-            pass
+        except sqlite3.Error:
+            logger.exception("Verifikasi admin: gagal memuat antrian")
+            gagal_muat = True
 
         # Perbarui subtitle jumlah antrian
         count = len(items)
         if count == 0:
-            self.lbl_subtitle.setText("Tidak ada lomba yang menunggu ditinjau")
-            empty_lbl = QLabel("Belum ada antrian verifikasi saat ini.")
+            self.lbl_subtitle.setText("Antrian gagal dimuat" if gagal_muat else "Tidak ada lomba yang menunggu ditinjau")
+            empty_lbl = QLabel("Antrian verifikasi gagal dimuat. Coba lagi nanti." if gagal_muat
+                               else "Belum ada antrian verifikasi saat ini.")
             empty_lbl.setStyleSheet("font-size: 15px; font-weight: 600; color: #94A3B8; padding: 40px 0;")
             empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.list_layout.addWidget(empty_lbl)
@@ -195,7 +203,7 @@ class AdminVerificationPage(QWidget):
 
     def _buat_kartu_antrian(self, post):
         card = QFrame()
-        card.setFixedHeight(88)
+        card.setMinimumHeight(88)
         card.setStyleSheet("""
 QFrame {
     background-color: #FFFFFF;
@@ -246,7 +254,7 @@ QFrame {
 
         # 3. Tombol Tinjau
         btn_tinjau = QPushButton("Tinjau")
-        btn_tinjau.setFixedSize(100, 36)
+        btn_tinjau.setMinimumSize(100, 36)
         btn_tinjau.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_tinjau.setStyleSheet("""
 QPushButton {

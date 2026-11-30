@@ -15,7 +15,7 @@ class LogoutDialog(QDialog):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedSize(sizes.LOGOUT_DIALOG_WIDTH, sizes.LOGOUT_DIALOG_HEIGHT)
+        self.setMinimumSize(sizes.LOGOUT_DIALOG_WIDTH, sizes.LOGOUT_DIALOG_HEIGHT)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 20, 20, 20)   # ruang untuk bayangan

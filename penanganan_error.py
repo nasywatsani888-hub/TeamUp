@@ -37,6 +37,7 @@ import threading
 import time
 import traceback
 import uuid
+from collections import deque
 
 import file_storage
 
@@ -154,7 +155,9 @@ def baca_log_terakhir(jumlah_baris=50):
         h.flush()
     try:
         with open(lokasi_log(), "r", encoding="utf-8", errors="replace") as f:
-            return f.readlines()[-jumlah_baris:]
+            if jumlah_baris <= 0:
+                return f.readlines()     # perilaku lama: [-0:] mengembalikan semua baris
+            return list(deque(f, maxlen=jumlah_baris))     # hanya simpan N baris terakhir
     except OSError:
         return []
 
@@ -277,7 +280,7 @@ def tangani_exception(exc_type, exc_value, exc_tb, konteks="main"):
         try:
             sys.__excepthook__(exc_type, exc_value, exc_tb)     # penanganan gagal -> hook bawaan, jangan crash
         except Exception:
-            pass
+            pass     # sengaja: jalur terakhir; mencatat lagi berisiko rekursi
     finally:
         _lokal.aktif = False
 
@@ -299,7 +302,7 @@ def _hook_unraisable(tak_terangkat):
         logger.error("[unraisable] %s | objek=%.200r", tak_terangkat.err_msg or "", tak_terangkat.object,
                      exc_info=(tak_terangkat.exc_type, tak_terangkat.exc_value, tak_terangkat.exc_traceback))
     except Exception:
-        pass
+        pass     # sengaja: hook unraisable tidak boleh melempar error lagi
 
 
 # ============================================================== 5. Integrasi Qt (import malas)

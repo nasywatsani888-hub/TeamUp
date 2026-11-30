@@ -24,6 +24,7 @@ import hmac
 import io
 import os
 import secrets
+import sys
 import threading
 import uuid
 
@@ -61,8 +62,9 @@ def baca_env():
                     v = v.strip().strip("\"'")
                     if k and k not in os.environ:
                         os.environ[k] = v
-        except Exception:
-            pass
+        except (OSError, ValueError) as e:     # ValueError mencakup UnicodeDecodeError & karakter aneh di .env
+            # logging belum tentu siap saat modul ini diimpor -> cukup beri peringatan ke stderr
+            print(f"[enkripsi] Peringatan: .env tidak bisa dibaca ({e})", file=sys.stderr)
 
 
 def lokasi_kunci():
@@ -97,7 +99,7 @@ def _kunci_berkas(buat=True):
     path = lokasi_kunci()
     if os.path.isfile(path):
         with open(path, "rb") as f:
-            kunci = f.read()
+            kunci = f.read(33)     # baca 33 byte: cukup untuk mendeteksi berkas yang kepanjangan
         if len(kunci) != 32:
             raise DataRusak("Berkas kunci rusak. Jangan dihapus jika sudah ada data terenkripsi!")
         return kunci

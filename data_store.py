@@ -290,32 +290,67 @@ remembered_email = ""    # untuk checkbox "Ingat saya"
 reset_email = ""         # email yang sedang reset password
 otp_code = ""            # (tidak dipakai lagi) kode OTP TIDAK disimpan di memori; hanya hash-nya di keamanan_akun
 
-# ---------- Jembatan ke SQLite (Pertemuan 10) ----------
-try:
-    from database.seeder import seed_database
-    seed_database()
-    users = repository.muat_users()
-    lomba_list = repository.muat_lomba()
-    postingan_list = repository.muat_postingan()
-    notifikasi_list = repository.muat_notifikasi()
-except Exception as _e:
-    print(f"[DATA_STORE] Inisialisasi basis data: {_e}")
+# ---------- Jembatan ke SQLite & Indeks O(1) (Pertemuan 10) ----------
+_users_by_email = {}
+
+
+def _bangun_indeks_user():
+    """Membangun indeks hash map O(1) untuk pencarian user berdasarkan email."""
+    global _users_by_email
+    _users_by_email = {u["email"].lower(): u for u in users if u.get("email")}
+
+
+def inisialisasi_data_store():
+    """Inisialisasi basis data dan muat koleksi awal ke memori secara atomic.
+    Menggunakan variabel lokal sebelum menimpa global agar tidak meninggalkan state parsial jika gagal."""
+    global users, lomba_list, postingan_list, notifikasi_list
+    try:
+        from database.seeder import seed_database
+        seed_database()
+        u = repository.muat_users()
+        l = repository.muat_lomba()
+        p = repository.muat_postingan()
+        n = repository.muat_notifikasi()
+        # Atomic assignment: hanya diterapkan jika seluruh pemanggilan berhasil
+        users = u
+        lomba_list = l
+        postingan_list = p
+        notifikasi_list = n
+        _bangun_indeks_user()
+        return True
+    except Exception as _e:
+        penanganan_error.laporkan(_e, "inisialisasi_data_store")
+        _bangun_indeks_user()
+        return False
 
 
 def segarkan_dari_db():
-    """Muat ulang katalog lomba, postingan, dan notifikasi dari SQLite agar perubahan dari aplikasi admin langsung terlihat."""
+    """Muat ulang katalog lomba, postingan, dan notifikasi dari SQLite secara atomic agar perubahan langsung terlihat."""
     global lomba_list, postingan_list, notifikasi_list
     try:
-        lomba_list = repository.muat_lomba()
-        postingan_list = repository.muat_postingan()
-        notifikasi_list = repository.muat_notifikasi()
+        l = repository.muat_lomba()
+        p = repository.muat_postingan()
+        n = repository.muat_notifikasi()
+        # Atomic assignment
+        lomba_list = l
+        postingan_list = p
+        notifikasi_list = n
+        return True
     except Exception as _e:
-        print(f"[DATA_STORE] Gagal menyegarkan data: {_e}")
+        penanganan_error.laporkan(_e, "segarkan_dari_db")
+        return False
 
+
+# Inisialisasi awal saat pertama kali modul dimuat
+inisialisasi_data_store()
 
 
 def find_user(email, password):
-    kandidat = next((u for u in users if u["email"].lower() == email.lower()), None)
+    if not email:
+        return None
+    kandidat = _users_by_email.get(email.lower())
+    if kandidat is None:
+        kandidat = next((u for u in users if u.get("email", "").lower() == email.lower()), None)
     if kandidat is None:
         keamanan_akun.samakan_waktu(password)       # email tak terdaftar tetap memakan waktu hashing yang sama
         return None
@@ -326,17 +361,23 @@ def get_user(email):
     """Ambil record user ASLI dari daftar users berdasarkan email.
     (Signal(dict) di PySide6 mengirim SALINAN dict, jadi listener harus
     mencari lagi record aslinya supaya perubahan tersimpan di data_store.)"""
-    for user in users:
-        if user["email"].lower() == email.lower():
-            return user
+    if not email:
+        return None
+    user = _users_by_email.get(email.lower())
+    if user is not None:
+        return user
+    for u in users:
+        if u.get("email", "").lower() == email.lower():
+            return u
     return None
 
 
 def email_exists(email):
-    for user in users:
-        if user["email"].lower() == email.lower():
-            return True
-    return False
+    if not email:
+        return False
+    if email.lower() in _users_by_email:
+        return True
+    return any(u.get("email", "").lower() == email.lower() for u in users)
 
 
 def username_exists(username, except_user=None):
@@ -364,6 +405,8 @@ def add_user(nama, email, password):
     }
     user["id"] = repository.simpan_user_baru(user)      # gagal -> error naik ke UI (tidak ada akun hantu di memori)
     users.append(user)
+    if user.get("email"):
+        _users_by_email[user["email"].lower()] = user
     return user
 
 
@@ -378,6 +421,7 @@ def simpan_profil(user=None):
                 users[i].update(user)
                 if current_user and current_user["email"].lower() == user["email"].lower():
                     current_user = users[i]
+                _users_by_email[user["email"].lower()] = users[i]
                 break
 
 
@@ -435,8 +479,8 @@ def get_lomba(lomba_id):
             try:
                 repository.tambah_lomba_dilihat(lomba_id)
                 lomba["dilihat"] = lomba.get("dilihat", 0) + 1
-            except Exception:
-                pass
+            except Exception as e:
+                penanganan_error.laporkan(e, "tambah_lomba_dilihat")
             return lomba
     return None
 
@@ -451,8 +495,8 @@ def add_to_history(lomba_id):
     if current_user and current_user.get("email"):
         try:
             repository.catat_riwayat(current_user["email"], lomba_id)
-        except Exception:
-            pass
+        except Exception as e:
+            penanganan_error.laporkan(e, "catat_riwayat")
     if lomba_id in history:
         history.remove(lomba_id)
     history.insert(0, lomba_id)
@@ -460,11 +504,15 @@ def add_to_history(lomba_id):
 
 def _cocok_kategori(user, kategori_dipilih):
     """True kalau salah satu keahlian user cocok dengan salah satu kategori terpilih."""
+    user_skills_lower = [k.lower() for k in user.get("keahlian", [])]
+    if not user_skills_lower:
+        return False
     for kategori in kategori_dipilih:
-        for keahlian in user["keahlian"]:
-            for kata_kunci in KATEGORI_PARTNER[kategori]:
-                if kata_kunci in keahlian.lower():
-                    return True
+        kata_kunci_list = KATEGORI_PARTNER.get(kategori, [])
+        for kata_kunci in kata_kunci_list:
+            kw = kata_kunci.lower()
+            if any(kw in skill for skill in user_skills_lower):
+                return True
     return False
 
 
@@ -504,14 +552,19 @@ KATEGORI_LOMBA_KEAHLIAN = {
 def cari_partner_sesuai_keahlian(kategori_lomba, count=3):
     """Cocokkan kategori lomba dengan keahlian user lain (real-time, dipanggil
     setiap Detail Lomba dibuka -> lihat Bagian 6.3 dokumentasi alur)."""
-    kata_kunci = KATEGORI_LOMBA_KEAHLIAN.get(kategori_lomba, [])
+    if count <= 0:
+        return []
+    kata_kunci = [k.lower() for k in KATEGORI_LOMBA_KEAHLIAN.get(kategori_lomba, [])]
+    if not kata_kunci:
+        return []
     hasil = []
     for user in users:
         if current_user is not None and user["email"] == current_user["email"]:
             continue
         if not is_biodata_complete(user) or len(user["keahlian"]) == 0:
             continue
-        cocok = any(kata in keahlian.lower() for keahlian in user["keahlian"] for kata in kata_kunci)
+        skills_lower = [k.lower() for k in user["keahlian"]]
+        cocok = any(kata in sk for sk in skills_lower for kata in kata_kunci)
         if cocok:
             hasil.append(user)
         if len(hasil) >= count:
@@ -547,12 +600,16 @@ def get_lomba_filter(filter_dipilih, urutan=URUTAN_LOMBA_DEFAULT):
     """Filter Lomba bertingkat: nilai dalam satu grup = ATAU, antar grup = DAN.
     filter_dipilih: {kunci_grup: [pilihan, ...]}; grup kosong / 'Semua' = tanpa batasan."""
     hasil = []
+    # Bersihkan filter terlebih dahulu menjadi kumpulan set agar lookup O(1)
+    filter_bersih = {}
+    for kunci, pilihan in filter_dipilih.items():
+        opsi = set(p for p in pilihan if p != "Semua")
+        if opsi:
+            filter_bersih[kunci] = opsi
+
     for lomba in lomba_list:
         cocok = True
-        for kunci, pilihan in filter_dipilih.items():
-            pilihan = [p for p in pilihan if p != "Semua"]
-            if not pilihan:
-                continue
+        for kunci, pilihan in filter_bersih.items():
             if kunci == "jenjang":
                 cocok = any(p in lomba.get("jenjang", []) for p in pilihan)
             elif kunci == "anggota":
@@ -628,10 +685,17 @@ def hapus_postingan(post_id):
 
 
 def hitung_postingan():
-    """{'Semua': 4, 'Ditangguhkan': 1, ...} untuk angka di chip filter."""
-    hasil = {"Semua": len(get_postingan())}
-    for status in STATUS_POSTINGAN:
-        hasil[status] = len(get_postingan(status))
+    """{'Semua': 4, 'Ditangguhkan': 1, ...} untuk angka di chip filter.
+    Dihitung dalam satu kali iterasi O(N) tanpa pembuatan list perantara berulang."""
+    hasil = {s: 0 for s in STATUS_POSTINGAN}
+    total = 0
+    for post in postingan_list:
+        if _milik_saya(post):
+            total += 1
+            st = post.get("status")
+            if st in hasil:
+                hasil[st] += 1
+    hasil["Semua"] = total
     return hasil
 
 
@@ -669,11 +733,18 @@ def get_history():
     if current_user and current_user.get("email"):
         try:
             db_history = repository.muat_riwayat(current_user["email"])
-            if db_history:
-                history = db_history
-        except Exception:
-            pass
+            if db_history is not None:
+                history = list(db_history)
+        except Exception as e:
+            penanganan_error.laporkan(e, "get_history")
     indeks = {}
     for lomba in lomba_list:
         indeks.setdefault(lomba["id"], lomba)
     return [indeks.get(lomba_id) for lomba_id in history if lomba_id in indeks]
+
+
+def reset_sesi_user():
+    """Bersihkan riwayat dan status sesi user in-memory saat logout."""
+    global current_user, history
+    current_user = None
+    history.clear()

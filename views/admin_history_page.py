@@ -1,12 +1,17 @@
 # views/admin_history_page.py — Halaman Riwayat Verifikasi Administrator
 import os
+import sqlite3
 from datetime import datetime
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, 
                                QLabel, QPushButton, QFrame, QScrollArea)
+import penanganan_error
 from database import db
 from views.admin_sidebar import AdminSidebar
 from views.admin_verification_page import make_poster_thumbnail
+
+
+logger = penanganan_error.dapatkan_logger("admin_history")
 
 
 class AdminHistoryPage(QWidget):
@@ -57,7 +62,7 @@ class AdminHistoryPage(QWidget):
 
         for filter_name in ["Semua", "Ditangguhkan", "Disetujui", "Revisi", "Ditolak"]:
             btn = QPushButton(f"{filter_name} (0)")
-            btn.setFixedHeight(34)
+            btn.setMinimumHeight(34)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda checked=False, fn=filter_name: self._set_filter(fn))
             self.filter_buttons[filter_name] = btn
@@ -113,8 +118,8 @@ class AdminHistoryPage(QWidget):
                     counts["Semua"] += 1
                     if st in counts:
                         counts[st] += 1
-        except Exception:
-            pass
+        except sqlite3.Error:
+            logger.exception("Riwayat admin: gagal memuat postingan")
 
         # Perbarui teks tombol filter dan styling
         for fn, btn in self.filter_buttons.items():
@@ -164,7 +169,7 @@ QPushButton:hover { background-color: #F0F9FF; }
 
     def _buat_kartu_riwayat(self, post):
         card = QFrame()
-        card.setFixedHeight(88)
+        card.setMinimumHeight(88)
         card.setStyleSheet("""
 QFrame {
     background-color: #FFFFFF;
@@ -203,8 +208,8 @@ QFrame {
                 else:
                     menit = max(1, int((datetime.now() - dt).total_seconds() // 60))
                     waktu_str = f"{menit} menit lalu"
-            except Exception:
-                pass
+            except ValueError:
+                logger.warning("Riwayat admin: format dibuat_pada tidak dikenali: %r", dibuat)
 
         lbl_meta = QLabel(f"Diajukan oleh {pembuat}   •   {waktu_str}")
         lbl_meta.setStyleSheet("font-size: 13px; color: #475569; border: none; background: transparent;")
@@ -216,7 +221,7 @@ QFrame {
         status = post.get("status", "Ditangguhkan")
         if status == "Ditangguhkan":
             btn_tinjau = QPushButton("Tinjau")
-            btn_tinjau.setFixedSize(100, 36)
+            btn_tinjau.setMinimumSize(100, 36)
             btn_tinjau.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_tinjau.setStyleSheet("""
 QPushButton {
@@ -236,7 +241,7 @@ QPushButton:hover {
             layout.addWidget(btn_tinjau)
         else:
             badge = QLabel(status)
-            badge.setFixedSize(100, 36)
+            badge.setMinimumSize(100, 36)
             badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
             if status == "Disetujui":
                 badge.setStyleSheet("border: 1.5px solid #37C65A; border-radius: 18px; color: #37C65A; font-weight: bold; font-size: 13px; background: white;")

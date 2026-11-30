@@ -18,7 +18,7 @@ class FilterPopup(QFrame):
         # Qt.Popup: otomatis tertutup kalau user klik di luar kotak
         self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedSize(sizes.FILTER_POPUP_WIDTH, sizes.FILTER_POPUP_HEIGHT)
+        self.setMinimumSize(sizes.FILTER_POPUP_WIDTH, sizes.FILTER_POPUP_HEIGHT)
         self.single = single
 
         outer = QVBoxLayout(self)

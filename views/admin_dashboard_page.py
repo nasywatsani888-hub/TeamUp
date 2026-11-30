@@ -1,12 +1,17 @@
 # views/admin_dashboard_page.py — Halaman Beranda / Dashboard Administrator
 import os
+import sqlite3
 from PySide6.QtCore import Qt, Signal, QPointF
 from PySide6.QtGui import QColor, QPixmap, QPainter, QPen
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, 
                                QLabel, QPushButton, QFrame, QGraphicsDropShadowEffect)
 import config
+import penanganan_error
 from database import db
 from views.admin_sidebar import AdminSidebar
+
+
+logger = penanganan_error.dapatkan_logger("admin_dashboard")
 
 
 def make_clock_icon(size=18, color="#37C65A"):
@@ -31,7 +36,7 @@ def make_clock_icon(size=18, color="#37C65A"):
 class StatCard(QFrame):
     def __init__(self, title, count_text, bar_color):
         super().__init__()
-        self.setFixedHeight(95)
+        self.setMinimumHeight(95)
         self.setStyleSheet("""
 QFrame#CardFrame {
     background-color: #DEF0CA;
@@ -181,8 +186,8 @@ class AdminDashboardPage(QWidget):
                         counts["ditolak"] = count
                 cur.execute("SELECT COUNT(*) FROM users;")
                 counts["total_user"] = cur.fetchone()[0]
-        except Exception:
-            pass
+        except sqlite3.Error:
+            logger.exception("Dashboard admin: gagal memuat statistik")
 
         self.card_disetujui.set_count(counts["disetujui"])
         self.card_menunggu.set_count(counts["ditangguhkan"])
@@ -196,6 +201,7 @@ class AdminDashboardPage(QWidget):
                 item.widget().deleteLater()
 
         activities = []
+        gagal_muat = False
         try:
             with db.koneksi() as conn:
                 cur = conn.cursor()
@@ -214,10 +220,13 @@ class AdminDashboardPage(QWidget):
                         activities.append(f"Menolak “{judul}”")
                     elif st == "Revisi":
                         activities.append(f"Meminta revisi “{judul}”")
-        except Exception:
-            pass
+        except sqlite3.Error:
+            logger.exception("Dashboard admin: gagal memuat aktivitas terbaru")
+            gagal_muat = True
 
-        if not activities:
+        if gagal_muat:
+            activities = ["Aktivitas terbaru gagal dimuat. Coba buka ulang halaman ini."]
+        elif not activities:
             activities = [
                 "Menyetujui “UI/UX Nasional 2026”",
                 "Menolak “Lomba Essay Ilmiah”",
@@ -226,7 +235,7 @@ class AdminDashboardPage(QWidget):
 
         for act in activities:
             lbl = QLabel(act)
-            lbl.setFixedHeight(40)
+            lbl.setMinimumHeight(40)
             lbl.setStyleSheet("""
 background-color: #FFFFFF; color: #0F172A; font-weight: 600; font-size: 13px;
 border-radius: 20px; padding: 0 20px;

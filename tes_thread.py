@@ -12,6 +12,13 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+
+def _baca(path):
+    """Baca seluruh berkas sebagai bytes dan LANGSUNG tutup handle-nya (di Windows handle yang
+    terbuka mengunci berkas, sehingga pembersihan folder sementara bisa gagal)."""
+    with open(path, "rb") as f:
+        return f.read()
+
 from PySide6.QtCore import QEventLoop, QThreadPool, QTimer
 from PySide6.QtWidgets import QApplication
 
@@ -185,10 +192,10 @@ def uji_form(app, jendela):
     path_dokumen = file_storage.path_berkas("dokumen", p["dokumen"])
     cek("poster tersalin utuh (6 MB) di folder data aplikasi", os.path.getsize(path_poster) == 6 * 1024 * 1024)
     cek("dokumen tersimpan terenkripsi (3 MB + 52 byte), bukan salinan polos",
-        os.path.getsize(path_dokumen) == 3 * 1024 * 1024 + 52 and open(path_dokumen, "rb").read(4) == enkripsi.MAGIC)
+        os.path.getsize(path_dokumen) == 3 * 1024 * 1024 + 52 and _baca(path_dokumen)[:4] == enkripsi.MAGIC)
     hasil_buka = os.path.join(tmp, "buka.pdf")
     enkripsi.dekripsi_berkas(path_dokumen, hasil_buka)
-    cek("dokumen terenkripsi bisa dibuka kembali, isi identik", open(hasil_buka, "rb").read() == open(dokumen, "rb").read())
+    cek("dokumen terenkripsi bisa dibuka kembali, isi identik", _baca(hasil_buka) == _baca(dokumen))
     cek("tombol kembali normal setelah selesai", f.submit_button.isEnabled() and f.submit_button.text() == "Kirim untuk verifikasi")
 
     isi()

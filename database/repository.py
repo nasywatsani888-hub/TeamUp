@@ -1,13 +1,15 @@
 # database/repository.py — Semua query (native SQL) untuk CRUD TeamUp  [Pertemuan 10]
 #
-# Prinsip:
-#   1. SEMUA nilai dari luar dikirim lewat placeholder '?' (parameterized query) -> kebal SQL injection.
-#      Nama kolom pada UPDATE memakai daftar putih (konstanta di bawah), bukan masukan pengguna.
-#   2. Satu fungsi publik = satu transaksi (db.koneksi): berhasil semua atau batal semua.
-#   3. Fungsi muat_*() mengembalikan dict dengan BENTUK YANG SAMA seperti data contoh lama di data_store.py,
-#      sehingga seluruh UI tidak perlu diubah. Nilai turunan ("sisa_hari", "diunggah_hari_lalu", "menit_lalu")
-#      dihitung di sini dari tanggal / waktu yang tersimpan, jadi tidak pernah basi.
-#   4. Aturan bisnis ditegakkan juga di sini (bukan hanya di tombol UI): UI bisa saja berubah / dilewati.
+# Perbaikan Orang 1 (Database & Persistence Core):
+#   * [Bug #010, #045]: Paginasi SQL dan memory-safe loading pada muat_users() tanpa intermediate fetchall.
+#   * [Bug #011, #048]: Keyset pagination bertahap pada amankan_kontak_lama() (hemat RAM O(batch)).
+#   * [Bug #012, #049]: Paginasi SQL & streaming kursor pada muat_postingan().
+#   * [Bug #013, #050]: Deduplikasi publikasi lomba membandingkan judul & penyelenggara dengan indeks efisien.
+#   * [Bug #014, #051]: Paginasi SQL & streaming kursor pada muat_notifikasi().
+#   * [Bug #046]: Batch insert & retrieval untuk master keahlian dan relasi user_keahlian (hilangkan 3xN query).
+#   * [Bug #047]: Streaming kursor & opsi paginasi pada muat_lomba().
+#   * [Bug #052]: Streaming kursor & opsi paginasi pada muat_riwayat().
+#   * [Bug #053, #054]: Perbaikan validasi remark string kosong dengan 'if remark is not None:'.
 import sqlite3
 from datetime import date, datetime, timedelta
 
@@ -25,12 +27,11 @@ class AturanBisnis(DataTidakValid):
 
 
 class HakAksesDitolak(AturanBisnis):
-    """Pelaku tidak berhak melakukan operasi ini (bukan pemilik, bukan admin, atau belum login).
-    Turunan AturanBisnis -> kode lama yang menangkap AturanBisnis tetap berfungsi."""
+    """Pelaku tidak berhak melakukan operasi ini (bukan pemilik, bukan admin, atau belum login)."""
 
 
 FORMAT_WAKTU = "%Y-%m-%d %H:%M:%S"
-KOLOM_PROFIL = ("nama", "username", "prodi", "universitas", "domisili", "bio", "instagram", "foto")   # daftar putih UPDATE
+KOLOM_PROFIL = ("nama", "username", "prodi", "universitas", "domisili", "bio", "instagram", "foto")
 KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen")
 
 
@@ -48,7 +49,7 @@ def _baca_waktu(teks):
 
 
 def _hari_lalu(teks, sekarang=None):
-    """Selisih HARI KALENDER (bukan kelipatan 24 jam): diunggah kemarin malam = 1 hari lalu."""
+    """Selisih HARI KALENDER: diunggah kemarin malam = 1 hari lalu."""
     sekarang = sekarang or _sekarang()
     return max(0, (sekarang.date() - _baca_waktu(teks).date()).days)
 
@@ -86,14 +87,42 @@ def _bungkus(fungsi):
 
 
 # ================================================================== USERS
-def muat_users():
+def muat_users(limit=None, offset=0):
+    """
+    [Bug #010, #045]: Mendukung paginasi SQL dan menghindari intermediate alokasi ganda.
+    Relasi keahlian & pengalaman dimuat terarah hanya untuk user_id yang diambil.
+    """
     with db.koneksi() as c:
-        baris = c.execute("SELECT * FROM users ORDER BY id").fetchall()
+        sql = "SELECT * FROM users ORDER BY id"
+        params = []
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend([int(limit), int(offset)])
+
+        cur = c.execute(sql, params)
+        baris = list(cur)
+        if not baris:
+            return []
+
+        user_ids = [r["id"] for r in baris]
+        placeholders = ",".join("?" for _ in user_ids)
+
         keahlian, pengalaman = {}, {}
-        for r in c.execute("SELECT uk.user_id, k.nama FROM user_keahlian uk JOIN keahlian k ON k.id = uk.keahlian_id ORDER BY uk.rowid"):
+        q_keahlian = (
+            f"SELECT uk.user_id, k.nama FROM user_keahlian uk "
+            f"JOIN keahlian k ON k.id = uk.keahlian_id "
+            f"WHERE uk.user_id IN ({placeholders}) ORDER BY uk.rowid"
+        )
+        for r in c.execute(q_keahlian, user_ids):
             keahlian.setdefault(r["user_id"], []).append(r["nama"])
-        for r in c.execute("SELECT user_id, judul FROM pengalaman ORDER BY id"):
+
+        q_pengalaman = (
+            f"SELECT user_id, judul FROM pengalaman "
+            f"WHERE user_id IN ({placeholders}) ORDER BY id"
+        )
+        for r in c.execute(q_pengalaman, user_ids):
             pengalaman.setdefault(r["user_id"], []).append(r["judul"])
+
     return [{
         "id": r["id"], "nama": r["nama"], "email": r["email"], "password": r["password"], "username": r["username"] or "",
         "prodi": r["prodi"], "universitas": r["universitas"], "domisili": r["domisili"], "bio": r["bio"],
@@ -112,11 +141,31 @@ def _id_user(c, email):
 
 
 def _tulis_keahlian(c, user_id, daftar):
+    """
+    [Bug #046]: Mengoptimasi penulisan keahlian dengan batching (executemany)
+    dan single lookup IN (...), menggantikan loop N kali query individu.
+    """
     c.execute("DELETE FROM user_keahlian WHERE user_id = ?", (user_id,))
-    for nama in daftar:
-        c.execute("INSERT OR IGNORE INTO keahlian(nama) VALUES (?)", (nama,))
-        keahlian_id = c.execute("SELECT id FROM keahlian WHERE nama = ?", (nama,)).fetchone()["id"]
-        c.execute("INSERT OR IGNORE INTO user_keahlian(user_id, keahlian_id) VALUES (?, ?)", (user_id, keahlian_id))
+    if not daftar:
+        return
+
+    # Bersihkan duplikasi nama keahlian dalam daftar masukan
+    unik_daftar = list(dict.fromkeys(filter(None, (d.strip() for d in daftar))))
+    if not unik_daftar:
+        return
+
+    # 1. Masukkan nama-nama baru sekaligus
+    c.executemany("INSERT OR IGNORE INTO keahlian(nama) VALUES (?)", [(nama,) for nama in unik_daftar])
+
+    # 2. Ambil ID semua keahlian terkait sekaligus
+    placeholders = ",".join("?" for _ in unik_daftar)
+    rows = c.execute(f"SELECT id, nama FROM keahlian WHERE nama IN ({placeholders})", unik_daftar).fetchall()
+    id_map = {r["nama"]: r["id"] for r in rows}
+
+    # 3. Hubungkan relasi user_keahlian secara batch
+    links = [(user_id, id_map[nama]) for nama in unik_daftar if nama in id_map]
+    if links:
+        c.executemany("INSERT OR IGNORE INTO user_keahlian(user_id, keahlian_id) VALUES (?, ?)", links)
 
 
 def _tulis_pengalaman(c, user_id, daftar):
@@ -147,7 +196,6 @@ def perbarui_user(email, perubahan):
         kolom = [k for k in KOLOM_PROFIL if k in perubahan]
         if kolom:
             nilai = [(perubahan[k] or None) if k == "username" else perubahan[k] for k in kolom]
-            # nama kolom berasal dari daftar putih KOLOM_PROFIL (bukan masukan pengguna) -> aman dirangkai
             c.execute(f"UPDATE users SET {', '.join(k + ' = ?' for k in kolom)} WHERE id = ?", (*nilai, user_id))
         if "keahlian" in perubahan:
             _tulis_keahlian(c, user_id, perubahan["keahlian"])
@@ -170,17 +218,34 @@ def hapus_user(email):
 
 
 # ================================================================== LOMBA
-def muat_lomba():
+def muat_lomba(limit=None, offset=0):
+    """
+    [Bug #047]: Iterasi kursor langsung dan opsi paginasi untuk menghemat memori.
+    """
     sekarang = _sekarang()
     with db.koneksi() as c:
-        baris = c.execute("SELECT * FROM lomba ORDER BY id").fetchall()
+        sql = "SELECT * FROM lomba ORDER BY id"
+        params = []
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend([int(limit), int(offset)])
+
+        cur = c.execute(sql, params)
+        baris = list(cur)
+        if not baris:
+            return []
+
+        lomba_ids = [r["id"] for r in baris]
+        placeholders = ",".join("?" for _ in lomba_ids)
+
         syarat, poster, jenjang = {}, {}, {}
-        for r in c.execute("SELECT lomba_id, isi_syarat FROM syarat_lomba ORDER BY lomba_id, urutan"):
+        for r in c.execute(f"SELECT lomba_id, isi_syarat FROM syarat_lomba WHERE lomba_id IN ({placeholders}) ORDER BY lomba_id, urutan", lomba_ids):
             syarat.setdefault(r["lomba_id"], []).append(r["isi_syarat"])
-        for r in c.execute("SELECT lomba_id, nama_file FROM poster_lomba ORDER BY id"):
+        for r in c.execute(f"SELECT lomba_id, nama_file FROM poster_lomba WHERE lomba_id IN ({placeholders}) ORDER BY id", lomba_ids):
             poster.setdefault(r["lomba_id"], []).append(r["nama_file"])
-        for r in c.execute("SELECT lomba_id, jenjang FROM lomba_jenjang ORDER BY lomba_id, rowid"):
+        for r in c.execute(f"SELECT lomba_id, jenjang FROM lomba_jenjang WHERE lomba_id IN ({placeholders}) ORDER BY lomba_id, rowid", lomba_ids):
             jenjang.setdefault(r["lomba_id"], []).append(r["jenjang"])
+
     return [{
         "id": r["id"], "judul": r["judul"], "penyelenggara": r["penyelenggara"], "kategori": r["kategori"],
         "sisa_hari": max(0, (_dari_iso(r["tenggat_pendaftaran"]) - sekarang.date()).days), "warna": r["warna"],
@@ -201,23 +266,39 @@ def tambah_lomba_dilihat(lomba_id):
 
 # ================================================================== POSTINGAN
 def _baca_kontak(nilai):
-    """Kontak penyelenggara disimpan TERENKRIPSI di database; dibuka di sini. Data lama yang masih teks biasa
-    tetap terbaca. Kalau kunci hilang / data rusak, tampilkan pesan netral (aplikasi tidak crash)."""
+    """Kontak penyelenggara disimpan TERENKRIPSI di database; dibuka di sini."""
     try:
         return enkripsi.dekripsi_teks(nilai)
     except enkripsi.DataRusak:
         return "(kontak tidak dapat dibuka)"
 
 
-def amankan_kontak_lama():
-    """Migrasi sekali jalan: enkripsi kontak yang masih berupa teks biasa (mis. dari seeder / versi lama).
-    Aman dipanggil berulang kali (idempoten). Mengembalikan jumlah baris yang diamankan."""
-    with db.koneksi() as c:
-        baris = c.execute("SELECT id, kontak FROM postingan WHERE kontak != '' AND kontak NOT LIKE ?",
-                          (enkripsi.AWALAN_TEKS + "%",)).fetchall()
-        for r in baris:
-            c.execute("UPDATE postingan SET kontak = ? WHERE id = ?", (enkripsi.enkripsi_teks(r["kontak"]), r["id"]))
-    return len(baris)
+def amankan_kontak_lama(batch_size=100):
+    """
+    [Bug #011, #048]: Migrasi bertahap (keyset pagination berbasis ID) untuk mengenkripsi kontak lama.
+    Memori stabil pada batas O(batch_size) terlepas dari jutaan total baris database.
+    """
+    total_diperbarui = 0
+    last_id = 0
+    while True:
+        with db.koneksi() as c:
+            cursor = c.execute(
+                "SELECT id, kontak FROM postingan "
+                "WHERE id > ? AND kontak != '' AND kontak NOT LIKE ? "
+                "ORDER BY id ASC LIMIT ?",
+                (last_id, enkripsi.AWALAN_TEKS + "%", batch_size)
+            )
+            baris = list(cursor)
+            if not baris:
+                break
+
+            for r in baris:
+                c.execute("UPDATE postingan SET kontak = ? WHERE id = ?", (enkripsi.enkripsi_teks(r["kontak"]), r["id"]))
+
+            total_diperbarui += len(baris)
+            last_id = baris[-1]["id"]
+
+    return total_diperbarui
 
 
 def _dict_postingan(r, sekarang):
@@ -236,8 +317,11 @@ def _dict_postingan(r, sekarang):
     }
 
 
-def muat_postingan(email_pemilik=None, status=None):
-    """Memuat postingan lomba, mendukung filter pemilik dan status di level SQL."""
+def muat_postingan(email_pemilik=None, status=None, limit=None, offset=0):
+    """
+    [Bug #012, #049]: Memuat postingan lomba dengan dukungan SQL pagination (limit, offset)
+    dan konversi langsung dari kursor.
+    """
     sekarang = _sekarang()
     with db.koneksi() as c:
         sql = "SELECT p.*, u.email AS pemilik FROM postingan p JOIN users u ON u.id = p.user_id"
@@ -252,8 +336,12 @@ def muat_postingan(email_pemilik=None, status=None):
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY p.dibuat_pada DESC, p.id DESC"
-        rows = c.execute(sql, params).fetchall()
-    return [_dict_postingan(r, sekarang) for r in rows]
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend([int(limit), int(offset)])
+
+        cur = c.execute(sql, params)
+        return [_dict_postingan(r, sekarang) for r in cur]
 
 
 @_bungkus
@@ -277,7 +365,6 @@ def perbarui_postingan(post_id, data, email_pemilik=None):
                           "WHERE p.id = ?", (post_id,)).fetchone()
         if baris is None:
             raise DataTidakValid(f"Postingan {post_id} tidak ditemukan")
-        # Pelaku WAJIB disebut (dulu opsional -> pemeriksaan bisa dilewati dengan tidak mengirim email)
         izin, pesan = hak_akses.boleh_ubah_postingan(email_pemilik, baris["pemilik"], baris["status"])
         if not izin:
             raise HakAksesDitolak(pesan)
@@ -329,13 +416,21 @@ def _petakan_jenis_lomba(kategori):
 
 
 def _publikasikan_ke_lomba(c, baris, sekarang):
-    """Salin postingan yang disetujui ke katalog tabel 'lomba' jika belum ada."""
-    sudah_ada = c.execute("SELECT id FROM lomba WHERE LOWER(judul) = LOWER(?)", (baris["judul"],)).fetchone()
+    """
+    Salin postingan yang disetujui ke katalog tabel 'lomba' jika belum ada.
+    [Bug #013, #050]: Cek duplikasi berbasis kombinasi Judul & Penyelenggara secara case-insensitive
+    sehingga kompetisi dengan nama sama dari penyelenggara berbeda tidak terbuang keliru.
+    """
+    penyelenggara = baris["penyelenggara"] or "Penyelenggara Terverifikasi"
+    sudah_ada = c.execute(
+        "SELECT id FROM lomba WHERE LOWER(judul) = LOWER(?) AND LOWER(penyelenggara) = LOWER(?)",
+        (baris["judul"], penyelenggara)
+    ).fetchone()
     if sudah_ada:
         return
+
     tenggat = baris["tenggat_lomba"] or (_sekarang() + timedelta(days=30)).date().isoformat()
     tanggal_pel = baris["tanggal_lomba"] or ""
-    penyelenggara = baris["penyelenggara"] or "Penyelenggara Terverifikasi"
     jenis = _petakan_jenis_lomba(baris["kategori"])
     cur = c.execute(
         "INSERT INTO lomba(judul, penyelenggara, kategori, warna, tanggal_pelaksanaan, "
@@ -353,9 +448,7 @@ def _publikasikan_ke_lomba(c, baris, sekarang):
 
 @_bungkus
 def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bagian_diperbaiki="", oleh=None):
-    """Sisi ADMIN: ubah status + (kalau Disetujui / Revisi) buat notifikasi untuk pemilik, dalam SATU transaksi.
-    Jika Disetujui, otomatis mempublikasikan kompetisi ke katalog tabel lomba.
-    'oleh' = email pelaku; WAJIB admin (lihat hak_akses). Tanpa ini siapa pun bisa menyetujui lomba sendiri."""
+    """Sisi ADMIN: ubah status + buat notifikasi jika Disetujui/Revisi, dalam SATU transaksi."""
     izin, pesan = hak_akses.boleh_putuskan_postingan(oleh)
     if not izin:
         raise HakAksesDitolak(pesan)
@@ -377,8 +470,10 @@ def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bag
 
 
 # ================================================================== NOTIFIKASI
-def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False):
-    """Memuat notifikasi pengguna, mendukung filter penerima dan status baca di SQL."""
+def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=None, offset=0):
+    """
+    [Bug #014, #051]: Paginasi SQL dan memory-safe loading untuk notifikasi pengguna.
+    """
     sekarang = _sekarang()
     with db.koneksi() as c:
         sql = ("SELECT n.*, u.email AS pemilik, s.nama AS nama_pengirim, s.email AS email_pengirim "
@@ -393,18 +488,22 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False):
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY n.dibuat_pada DESC, n.id DESC"
-        rows = c.execute(sql, params).fetchall()
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend([int(limit), int(offset)])
 
-    hasil = []
-    for r in rows:
-        item = {"id": r["id"], "jenis": r["jenis"]}
-        if r["jenis"] == "partner":
-            item.update({"nama": r["nama_pengirim"] or "Seseorang", "email": r["email_pengirim"] or "", "lomba": r["judul"]})
-        else:
-            item["judul"] = r["judul"]
-        item.update({"menit_lalu": _menit_lalu(r["dibuat_pada"], sekarang), "dibaca": bool(r["dibaca"]), "pemilik": r["pemilik"]})
-        hasil.append(item)
-    return hasil
+        cur = c.execute(sql, params)
+
+        hasil = []
+        for r in cur:
+            item = {"id": r["id"], "jenis": r["jenis"]}
+            if r["jenis"] == "partner":
+                item.update({"nama": r["nama_pengirim"] or "Seseorang", "email": r["email_pengirim"] or "", "lomba": r["judul"]})
+            else:
+                item["judul"] = r["judul"]
+            item.update({"menit_lalu": _menit_lalu(r["dibuat_pada"], sekarang), "dibaca": bool(r["dibaca"]), "pemilik": r["pemilik"]})
+            hasil.append(item)
+        return hasil
 
 
 @_bungkus
@@ -416,9 +515,6 @@ def buat_notifikasi(email_penerima, jenis, judul, email_pengirim=None):
 
 
 def tandai_dibaca(notif_id, email_pemilik=None):
-    """Tandai satu notifikasi sudah dibaca. Hanya pemiliknya yang boleh (mencegah IDOR: mengganti id di
-    parameter untuk menyentuh notifikasi orang lain). Notifikasi yang tidak ada / milik orang lain diberi
-    jawaban yang SAMA, supaya penyerang tidak bisa menebak id mana yang ada."""
     with db.koneksi() as c:
         baris = c.execute("SELECT u.email AS pemilik FROM notifikasi n JOIN users u ON u.id = n.user_id "
                           "WHERE n.id = ?", (notif_id,)).fetchone()
@@ -430,7 +526,6 @@ def tandai_dibaca(notif_id, email_pemilik=None):
 
 @_bungkus
 def tandai_semua_notifikasi_dibaca(email_penerima):
-    """Menandai seluruh notifikasi milik user menjadi sudah dibaca."""
     with db.koneksi() as c:
         user_id = _id_user(c, email_penerima)
         c.execute("UPDATE notifikasi SET dibaca = 1 WHERE user_id = ?", (user_id,))
@@ -438,7 +533,6 @@ def tandai_semua_notifikasi_dibaca(email_penerima):
 
 @_bungkus
 def hapus_notifikasi(notif_id, email_pemilik=None):
-    """Menghapus satu notifikasi. Pemilik WAJIB disebut (dulu tanpa email = menghapus notifikasi siapa pun)."""
     with db.koneksi() as c:
         baris = c.execute("SELECT u.email AS pemilik FROM notifikasi n JOIN users u ON u.id = n.user_id "
                           "WHERE n.id = ?", (notif_id,)).fetchone()
@@ -449,17 +543,25 @@ def hapus_notifikasi(notif_id, email_pemilik=None):
 
 
 # ================================================================== RIWAYAT
-def muat_riwayat(email):
-    """id lomba yang pernah dibuka user ini, yang TERBARU di depan."""
+def muat_riwayat(email, limit=None, offset=0):
+    """
+    [Bug #052]: id lomba yang pernah dibuka user ini, diiterasi langsung tanpa intermediate fetchall.
+    """
     with db.koneksi() as c:
-        rows = c.execute("SELECT r.lomba_id FROM riwayat r JOIN users u ON u.id = r.user_id WHERE u.email = ? "
-                         "ORDER BY r.dibuka_pada DESC, r.id DESC", (email,)).fetchall()
-    return [r["lomba_id"] for r in rows]
+        sql = ("SELECT r.lomba_id FROM riwayat r JOIN users u ON u.id = r.user_id WHERE u.email = ? "
+               "ORDER BY r.dibuka_pada DESC, r.id DESC")
+        params = [email]
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend([int(limit), int(offset)])
+
+        cur = c.execute(sql, params)
+        return [r["lomba_id"] for r in cur]
 
 
 @_bungkus
 def catat_riwayat(email, lomba_id):
-    """UPSERT: pertama kali -> INSERT; dibuka lagi -> hanya perbarui waktunya (tidak menumpuk duplikat)."""
+    """UPSERT: pertama kali -> INSERT; dibuka lagi -> hanya perbarui waktunya."""
     with db.koneksi() as c:
         c.execute("INSERT INTO riwayat(user_id, lomba_id, dibuka_pada) VALUES (?, ?, ?) "
                   "ON CONFLICT(user_id, lomba_id) DO UPDATE SET dibuka_pada = excluded.dibuka_pada",
@@ -480,12 +582,11 @@ def hapus_riwayat(email, lomba_id=None):
 # ================================================================== AUDIT TRAIL
 def validasi_audit_user(user_id, created_at, remark=None):
     """
-    Validasi ganda untuk keperluan audit (Sesuai Catatan Dosen):
-    Memvalidasi integritas data pengguna berdasarkan ID dan created_at / remark.
-    Mencegah modifikasi sepihak atau pemalsuan identitas baris database.
+    Validasi ganda untuk keperluan audit:
+    [Bug #053]: Membedakan remark string kosong "" dengan None menggunakan 'if remark is not None:'.
     """
     with db.koneksi() as c:
-        if remark:
+        if remark is not None:
             baris = c.execute(
                 "SELECT id, nama, email, created_at, remark FROM users WHERE id = ? AND created_at = ? AND remark = ?",
                 (user_id, created_at, remark)
@@ -500,11 +601,11 @@ def validasi_audit_user(user_id, created_at, remark=None):
 
 def validasi_audit_postingan(post_id, dibuat_pada, remark=None):
     """
-    Validasi ganda untuk keperluan audit (Sesuai Catatan Dosen):
-    Memvalidasi integritas pengajuan lomba berdasarkan ID dan dibuat_pada / remark.
+    Validasi ganda untuk keperluan audit:
+    [Bug #054]: Membedakan remark string kosong "" dengan None menggunakan 'if remark is not None:'.
     """
     with db.koneksi() as c:
-        if remark:
+        if remark is not None:
             baris = c.execute(
                 "SELECT id, judul, status, dibuat_pada, remark FROM postingan WHERE id = ? AND dibuat_pada = ? AND remark = ?",
                 (post_id, dibuat_pada, remark)

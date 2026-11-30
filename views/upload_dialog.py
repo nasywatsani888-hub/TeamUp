@@ -9,6 +9,11 @@ import styles
 import sizes
 
 
+def pola_filter(extensions):
+    """('.pdf', '.png') -> '*.pdf *.png' untuk filter QFileDialog (dipakai UploadDialog & FileField)."""
+    return " ".join("*" + ext for ext in extensions)
+
+
 class DropZone(QFrame):
     """Kotak untuk menarik file (drag & drop) atau diklik untuk memilih file.
     Contoh event handling: dragEnterEvent, dragLeaveEvent, dropEvent, mousePressEvent."""
@@ -64,7 +69,7 @@ class UploadDialog(QDialog):
                  extensions=config.ATTACHMENT_EXTENSIONS, max_mb=config.MAX_ATTACHMENT_SIZE_MB):
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.setFixedSize(sizes.UPLOAD_DIALOG_WIDTH, sizes.UPLOAD_DIALOG_HEIGHT)
+        self.setMinimumSize(sizes.UPLOAD_DIALOG_WIDTH, sizes.UPLOAD_DIALOG_HEIGHT)
         self.extensions = extensions
         self.max_mb = max_mb
         self.selected_path = ""
@@ -93,7 +98,7 @@ class UploadDialog(QDialog):
         self.upload_button.clicked.connect(self.accept)
 
     def handle_browse(self):
-        patterns = " ".join("*" + ext for ext in self.extensions)
+        patterns = pola_filter(self.extensions)
         path, _ = QFileDialog.getOpenFileName(self, "Pilih File", "", f"File ({patterns})")
         if path:
             self.handle_file_chosen(path)

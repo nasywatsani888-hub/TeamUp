@@ -57,7 +57,8 @@ class AdminSidebar(QFrame):
 
     def __init__(self, active_menu="dashboard"):
         super().__init__()
-        self.setFixedWidth(215)
+        self.setMinimumWidth(215)
+        self.setMaximumWidth(260)
         self.setStyleSheet("background-color: #8CC63F; border: none;")
 
         layout = QVBoxLayout(self)
@@ -115,7 +116,7 @@ class AdminSidebar(QFrame):
         # Tombol Keluar
         self.btn_keluar = QPushButton("Keluar")
         self.btn_keluar.setIcon(make_logout_icon(16, "#0F2E6B"))
-        self.btn_keluar.setFixedHeight(38)
+        self.btn_keluar.setMinimumHeight(38)
         self.btn_keluar.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_keluar.setStyleSheet("""
 QPushButton {
@@ -130,7 +131,7 @@ QPushButton:hover { background-color: #FEE2E2; color: #DC2626; }
         # Tombol Pusat Bantuan
         self.btn_bantuan = QPushButton("Pusat Bantuan")
         self.btn_bantuan.setIcon(make_phone_icon(16, "#0F2E6B"))
-        self.btn_bantuan.setFixedHeight(38)
+        self.btn_bantuan.setMinimumHeight(38)
         self.btn_bantuan.setCursor(Qt.CursorShape.PointingHandCursor)
         if active_menu == "bantuan":
             self.btn_bantuan.setStyleSheet("""
@@ -152,7 +153,7 @@ QPushButton:hover { background-color: #F1F5F9; }
 
     def _buat_tombol_menu(self, judul, is_active):
         btn = QPushButton(judul)
-        btn.setFixedHeight(40)
+        btn.setMinimumHeight(40)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         if is_active:
             btn.setStyleSheet("""
