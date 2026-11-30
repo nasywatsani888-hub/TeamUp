@@ -67,6 +67,12 @@ def _dari_iso(teks):
     return date.fromisoformat(teks) if teks else None
 
 
+def _chunk_list(lst, size=500):
+    """Pecah list menjadi potongan maksimal 'size' elemen untuk mencegah batas variabel bind SQLite."""
+    for i in range(0, len(lst), size):
+        yield lst[i:i + size]
+
+
 def teks_tim(tim_min, tim_maks):
     """(2, 4) -> '2-4 Anggota'; (3, 3) -> '3 Anggota'; (1, 1) -> 'Individu'."""
     if tim_min == tim_maks == 1:
@@ -96,8 +102,12 @@ def muat_users(limit=None, offset=0):
         sql = "SELECT * FROM users ORDER BY id"
         params = []
         if limit is not None:
+            lim = int(limit)
+            off = max(0, int(offset or 0))
+            if lim <= 0:
+                return []
             sql += " LIMIT ? OFFSET ?"
-            params.extend([int(limit), int(offset)])
+            params.extend([lim, off])
 
         cur = c.execute(sql, params)
         baris = list(cur)
@@ -105,23 +115,24 @@ def muat_users(limit=None, offset=0):
             return []
 
         user_ids = [r["id"] for r in baris]
-        placeholders = ",".join("?" for _ in user_ids)
 
         keahlian, pengalaman = {}, {}
-        q_keahlian = (
-            f"SELECT uk.user_id, k.nama FROM user_keahlian uk "
-            f"JOIN keahlian k ON k.id = uk.keahlian_id "
-            f"WHERE uk.user_id IN ({placeholders}) ORDER BY uk.rowid"
-        )
-        for r in c.execute(q_keahlian, user_ids):
-            keahlian.setdefault(r["user_id"], []).append(r["nama"])
+        for chunk in _chunk_list(user_ids, 500):
+            p_chunk = ",".join("?" for _ in chunk)
+            q_keahlian = (
+                f"SELECT uk.user_id, k.nama FROM user_keahlian uk "
+                f"JOIN keahlian k ON k.id = uk.keahlian_id "
+                f"WHERE uk.user_id IN ({p_chunk}) ORDER BY uk.rowid"
+            )
+            for r in c.execute(q_keahlian, chunk):
+                keahlian.setdefault(r["user_id"], []).append(r["nama"])
 
-        q_pengalaman = (
-            f"SELECT user_id, judul FROM pengalaman "
-            f"WHERE user_id IN ({placeholders}) ORDER BY id"
-        )
-        for r in c.execute(q_pengalaman, user_ids):
-            pengalaman.setdefault(r["user_id"], []).append(r["judul"])
+            q_pengalaman = (
+                f"SELECT user_id, judul FROM pengalaman "
+                f"WHERE user_id IN ({p_chunk}) ORDER BY id"
+            )
+            for r in c.execute(q_pengalaman, chunk):
+                pengalaman.setdefault(r["user_id"], []).append(r["judul"])
 
     return [{
         "id": r["id"], "nama": r["nama"], "email": r["email"], "password": r["password"], "username": r["username"] or "",
@@ -157,10 +168,12 @@ def _tulis_keahlian(c, user_id, daftar):
     # 1. Masukkan nama-nama baru sekaligus
     c.executemany("INSERT OR IGNORE INTO keahlian(nama) VALUES (?)", [(nama,) for nama in unik_daftar])
 
-    # 2. Ambil ID semua keahlian terkait sekaligus
-    placeholders = ",".join("?" for _ in unik_daftar)
-    rows = c.execute(f"SELECT id, nama FROM keahlian WHERE nama IN ({placeholders})", unik_daftar).fetchall()
-    id_map = {r["nama"]: r["id"] for r in rows}
+    # 2. Ambil ID semua keahlian terkait secara batch aman
+    id_map = {}
+    for chunk in _chunk_list(unik_daftar, 500):
+        p_chunk = ",".join("?" for _ in chunk)
+        for r in c.execute(f"SELECT id, nama FROM keahlian WHERE nama IN ({p_chunk})", chunk):
+            id_map[r["nama"]] = r["id"]
 
     # 3. Hubungkan relasi user_keahlian secara batch
     links = [(user_id, id_map[nama]) for nama in unik_daftar if nama in id_map]
@@ -227,8 +240,12 @@ def muat_lomba(limit=None, offset=0):
         sql = "SELECT * FROM lomba ORDER BY id"
         params = []
         if limit is not None:
+            lim = int(limit)
+            off = max(0, int(offset or 0))
+            if lim <= 0:
+                return []
             sql += " LIMIT ? OFFSET ?"
-            params.extend([int(limit), int(offset)])
+            params.extend([lim, off])
 
         cur = c.execute(sql, params)
         baris = list(cur)
@@ -236,15 +253,16 @@ def muat_lomba(limit=None, offset=0):
             return []
 
         lomba_ids = [r["id"] for r in baris]
-        placeholders = ",".join("?" for _ in lomba_ids)
 
         syarat, poster, jenjang = {}, {}, {}
-        for r in c.execute(f"SELECT lomba_id, isi_syarat FROM syarat_lomba WHERE lomba_id IN ({placeholders}) ORDER BY lomba_id, urutan", lomba_ids):
-            syarat.setdefault(r["lomba_id"], []).append(r["isi_syarat"])
-        for r in c.execute(f"SELECT lomba_id, nama_file FROM poster_lomba WHERE lomba_id IN ({placeholders}) ORDER BY id", lomba_ids):
-            poster.setdefault(r["lomba_id"], []).append(r["nama_file"])
-        for r in c.execute(f"SELECT lomba_id, jenjang FROM lomba_jenjang WHERE lomba_id IN ({placeholders}) ORDER BY lomba_id, rowid", lomba_ids):
-            jenjang.setdefault(r["lomba_id"], []).append(r["jenjang"])
+        for chunk in _chunk_list(lomba_ids, 500):
+            p_chunk = ",".join("?" for _ in chunk)
+            for r in c.execute(f"SELECT lomba_id, isi_syarat FROM syarat_lomba WHERE lomba_id IN ({p_chunk}) ORDER BY lomba_id, urutan", chunk):
+                syarat.setdefault(r["lomba_id"], []).append(r["isi_syarat"])
+            for r in c.execute(f"SELECT lomba_id, nama_file FROM poster_lomba WHERE lomba_id IN ({p_chunk}) ORDER BY id", chunk):
+                poster.setdefault(r["lomba_id"], []).append(r["nama_file"])
+            for r in c.execute(f"SELECT lomba_id, jenjang FROM lomba_jenjang WHERE lomba_id IN ({p_chunk}) ORDER BY lomba_id, rowid", chunk):
+                jenjang.setdefault(r["lomba_id"], []).append(r["jenjang"])
 
     return [{
         "id": r["id"], "judul": r["judul"], "penyelenggara": r["penyelenggara"], "kategori": r["kategori"],
@@ -337,8 +355,12 @@ def muat_postingan(email_pemilik=None, status=None, limit=None, offset=0):
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY p.dibuat_pada DESC, p.id DESC"
         if limit is not None:
+            lim = int(limit)
+            off = max(0, int(offset or 0))
+            if lim <= 0:
+                return []
             sql += " LIMIT ? OFFSET ?"
-            params.extend([int(limit), int(offset)])
+            params.extend([lim, off])
 
         cur = c.execute(sql, params)
         return [_dict_postingan(r, sekarang) for r in cur]
@@ -463,8 +485,10 @@ def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bag
                   "bagian_diperbaiki = ?, diperbarui_pada = ? WHERE id = ?",
                   (status, alasan_singkat, catatan_admin, sekarang if catatan_admin else None, bagian_diperbaiki, sekarang, post_id))
         if status in ("Disetujui", "Revisi"):
-            c.execute("INSERT INTO notifikasi(user_id, jenis, judul, dibuat_pada) VALUES (?, ?, ?, ?)",
-                      (baris["user_id"], status.lower(), baris["judul"], sekarang))
+            # [Bug #012]: Cek status saat ini agar keputusan admin berulang bersifat idempoten & tidak memicu duplikasi notifikasi
+            if baris["status"] != status:
+                c.execute("INSERT INTO notifikasi(user_id, jenis, judul, dibuat_pada) VALUES (?, ?, ?, ?)",
+                          (baris["user_id"], status.lower(), baris["judul"], sekarang))
         if status == "Disetujui":
             _publikasikan_ke_lomba(c, baris, sekarang)
 
@@ -489,8 +513,12 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=None, of
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY n.dibuat_pada DESC, n.id DESC"
         if limit is not None:
+            lim = int(limit)
+            off = max(0, int(offset or 0))
+            if lim <= 0:
+                return []
             sql += " LIMIT ? OFFSET ?"
-            params.extend([int(limit), int(offset)])
+            params.extend([lim, off])
 
         cur = c.execute(sql, params)
 
@@ -596,7 +624,9 @@ def validasi_audit_user(user_id, created_at, remark=None):
                 "SELECT id, nama, email, created_at, remark FROM users WHERE id = ? AND created_at = ?",
                 (user_id, created_at)
             ).fetchone()
-        return dict(baris) if baris else None
+        if baris is None:
+            return None
+        return dict(baris) if hasattr(baris, "keys") else {col[0]: baris[idx] for idx, col in enumerate(c.description)}
 
 
 def validasi_audit_postingan(post_id, dibuat_pada, remark=None):
@@ -615,4 +645,6 @@ def validasi_audit_postingan(post_id, dibuat_pada, remark=None):
                 "SELECT id, judul, status, dibuat_pada, remark FROM postingan WHERE id = ? AND dibuat_pada = ?",
                 (post_id, dibuat_pada)
             ).fetchone()
-        return dict(baris) if baris else None
+        if baris is None:
+            return None
+        return dict(baris) if hasattr(baris, "keys") else {col[0]: baris[idx] for idx, col in enumerate(c.description)}

@@ -12,7 +12,11 @@ ITERASI = 120_000   # iterasi standar keamanan PBKDF2
 
 
 def hash_password(teks, iterasi=None):
-    iterasi = iterasi or ITERASI
+    # [Bug #032]: Gunakan default hanya jika None, tolak iterasi non-positif eksplisit
+    if iterasi is None:
+        iterasi = ITERASI
+    elif not isinstance(iterasi, int) or iterasi <= 0 or iterasi > 1_000_000:
+        raise ValueError("Jumlah iterasi harus berupa bilangan bulat positif antara 1 dan 1.000.000")
     salt = secrets.token_hex(16)
     kunci = hashlib.pbkdf2_hmac("sha256", teks.encode("utf-8"), bytes.fromhex(salt), iterasi)
     return f"{ALGORITMA}${iterasi}${salt}${kunci.hex()}"
@@ -42,7 +46,8 @@ def cocok(tersimpan, masukan):
 
     try:
         iterasi = int(iterasi_str)
-        if iterasi <= 0:
+        # [Bug #015]: Batasi rentang iterasi PBKDF2 (1 s.d. 1.000.000) untuk mencegah DoS CPU
+        if not (1 <= iterasi <= 1_000_000):
             return False
         salt_bytes = bytes.fromhex(salt)
         if len(salt_bytes) == 0:

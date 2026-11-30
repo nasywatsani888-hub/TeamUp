@@ -181,13 +181,11 @@ QPushButton:disabled {{ background-color: {config.COLOR_PRIMARY_HOVER}; color: r
             (any(c.isdigit() for c in pwd), "Angka&nbsp;(0-9)"),
             (any(not c.isalnum() for c in pwd), "Simbol"),
         ]
-        parts = []
+        hint_teks = ""
         for ok, text in rules:
-            if ok:
-                parts.append(f"<span style='color: #22C55E; font-weight: bold;'>✓ {text}</span>")
-            else:
-                parts.append(f"<span style='color: #94A3B8;'>○ {text}</span>")
-        self.password_hint_label.setText(", ".join(parts))
+            segmen = f"<span style='color: #22C55E; font-weight: bold;'>✓ {text}</span>" if ok else f"<span style='color: #94A3B8;'>○ {text}</span>"
+            hint_teks = f"{hint_teks}, {segmen}" if hint_teks else segmen
+        self.password_hint_label.setText(hint_teks)
 
     def on_show(self):
         self.name_input.clear()

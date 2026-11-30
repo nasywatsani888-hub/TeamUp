@@ -125,10 +125,14 @@ def init_db():
         # Pemulihan otomatis jika file database BENAR-BENAR korup
         if os.path.exists(DB_PATH):
             corrupt_bak = f"{DB_PATH}.corrupt_{int(time.time())}.bak"
-            try:
-                shutil.copy2(DB_PATH, corrupt_bak)
-            except OSError:
-                pass
+            # [Bug #004]: Cadangkan file database utama beserta berkas sidecar WAL dan SHM jika ada
+            for akhiran in ("", "-wal", "-shm"):
+                berkas = DB_PATH + akhiran
+                if os.path.exists(berkas):
+                    try:
+                        shutil.copy2(berkas, f"{corrupt_bak}{akhiran}")
+                    except OSError:
+                        pass
             for akhiran in ("", "-wal", "-shm"):
                 berkas = DB_PATH + akhiran
                 if os.path.exists(berkas):

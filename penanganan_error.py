@@ -279,8 +279,11 @@ def tangani_exception(exc_type, exc_value, exc_tb, konteks="main"):
     except Exception:
         try:
             sys.__excepthook__(exc_type, exc_value, exc_tb)     # penanganan gagal -> hook bawaan, jangan crash
-        except Exception:
-            pass     # sengaja: jalur terakhir; mencatat lagi berisiko rekursi
+        except (OSError, RuntimeError, Exception) as _err:
+            try:
+                sys.stderr.write(f"[fallback-excepthook-err] {_err}\n")
+            except Exception:
+                pass
     finally:
         _lokal.aktif = False
 
@@ -301,8 +304,11 @@ def _hook_unraisable(tak_terangkat):
         setup_logging()
         logger.error("[unraisable] %s | objek=%.200r", tak_terangkat.err_msg or "", tak_terangkat.object,
                      exc_info=(tak_terangkat.exc_type, tak_terangkat.exc_value, tak_terangkat.exc_traceback))
-    except Exception:
-        pass     # sengaja: hook unraisable tidak boleh melempar error lagi
+    except (OSError, RuntimeError, Exception) as _err:
+        try:
+            sys.stderr.write(f"[unraisable-err] {_err}\n")
+        except Exception:
+            pass
 
 
 # ============================================================== 5. Integrasi Qt (import malas)

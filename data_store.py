@@ -351,8 +351,6 @@ def find_user(email, password):
         return None
     kandidat = _users_by_email.get(email.lower())
     if kandidat is None:
-        kandidat = next((u for u in users if u.get("email", "").lower() == email.lower()), None)
-    if kandidat is None:
         keamanan_akun.samakan_waktu(password)       # email tak terdaftar tetap memakan waktu hashing yang sama
         return None
     return kandidat if sandi.cocok(kandidat["password"], password) else None
@@ -364,13 +362,7 @@ def get_user(email):
     mencari lagi record aslinya supaya perubahan tersimpan di data_store.)"""
     if not email:
         return None
-    user = _users_by_email.get(email.lower())
-    if user is not None:
-        return user
-    for u in users:
-        if u.get("email", "").lower() == email.lower():
-            return u
-    return None
+    return _users_by_email.get(email.lower())
 
 
 def email_exists(email):
@@ -488,7 +480,10 @@ def get_lomba(lomba_id):
 
 def get_upcoming(count):
     """Lomba dengan tenggat terdekat."""
-    return sorted(lomba_list, key=lambda lomba: lomba["sisa_hari"])[:count]
+    if count <= 0:
+        return []
+    import heapq
+    return heapq.nsmallest(count, lomba_list, key=lambda lomba: lomba.get("sisa_hari", 0))
 
 
 def add_to_history(lomba_id):
@@ -725,7 +720,8 @@ def tandai_dibaca(notif_id):
     notif = get_notifikasi_by_id(notif_id)
     if notif is not None:
         notif["dibaca"] = True
-    return True
+        return True
+    return False
 
 
 def get_history():
