@@ -103,14 +103,26 @@ def init_db():
                 except OSError:
                     pass
 
+    terkorupsi = False
     try:
         with koneksi() as conn:
             if not periksa_integritas(conn):
-                raise sqlite3.DatabaseError("Database SQLite tidak valid atau rusak (corrupted image).")
-            versi = conn.execute("PRAGMA user_version;").fetchone()[0]
-            ada_tabel = _jumlah_tabel(conn)
-    except (sqlite3.DatabaseError, Exception):
-        # Pemulihan otomatis jika file database korup
+                terkorupsi = True
+            else:
+                versi = conn.execute("PRAGMA user_version;").fetchone()[0]
+                ada_tabel = _jumlah_tabel(conn)
+    except sqlite3.DatabaseError as exc:
+        pesan = str(exc).lower()
+        if any(kata in pesan for kata in ("malformed", "corrupt", "not a database", "disk i/o error")):
+            terkorupsi = True
+        else:
+            raise
+    except Exception:
+        # Error operasional/hak akses biasa TIDAK boleh menghapus database!
+        raise
+
+    if terkorupsi:
+        # Pemulihan otomatis jika file database BENAR-BENAR korup
         if os.path.exists(DB_PATH):
             corrupt_bak = f"{DB_PATH}.corrupt_{int(time.time())}.bak"
             try:

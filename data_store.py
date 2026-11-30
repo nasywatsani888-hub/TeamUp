@@ -303,7 +303,7 @@ def _bangun_indeks_user():
 def inisialisasi_data_store():
     """Inisialisasi basis data dan muat koleksi awal ke memori secara atomic.
     Menggunakan variabel lokal sebelum menimpa global agar tidak meninggalkan state parsial jika gagal."""
-    global users, lomba_list, postingan_list, notifikasi_list
+    global users, _users_by_email, lomba_list, postingan_list, notifikasi_list
     try:
         from database.seeder import seed_database
         seed_database()
@@ -311,12 +311,13 @@ def inisialisasi_data_store():
         l = repository.muat_lomba()
         p = repository.muat_postingan()
         n = repository.muat_notifikasi()
-        # Atomic assignment: hanya diterapkan jika seluruh pemanggilan berhasil
+        new_index = {user["email"].lower(): user for user in u if user.get("email")}
+        # Atomic assignment: hanya diterapkan jika seluruh pemanggilan dan indeks berhasil
         users = u
+        _users_by_email = new_index
         lomba_list = l
         postingan_list = p
         notifikasi_list = n
-        _bangun_indeks_user()
         return True
     except Exception as _e:
         penanganan_error.laporkan(_e, "inisialisasi_data_store")
