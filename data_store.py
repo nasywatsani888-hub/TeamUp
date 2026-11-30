@@ -301,8 +301,8 @@ def _bangun_indeks_user():
     """Membangun indeks hash map O(1) untuk pencarian user berdasarkan email dan username."""
     global _users_by_email, _users_by_username
     with _store_lock:
-        _users_by_email = {u["email"].lower(): u for u in users if u.get("email")}
-        _users_by_username = {u["username"].lower(): u for u in users if u.get("username")}
+        _users_by_email = {u["email"].strip().lower(): u for u in users if u.get("email")}
+        _users_by_username = {u["username"].strip().lower(): u for u in users if u.get("username")}
 
 
 def inisialisasi_data_store():
@@ -316,8 +316,8 @@ def inisialisasi_data_store():
         l = repository.muat_lomba()
         p = repository.muat_postingan()
         n = repository.muat_notifikasi()
-        new_email_index = {user["email"].lower(): user for user in u if user.get("email")}
-        new_username_index = {user["username"].lower(): user for user in u if user.get("username")}
+        new_email_index = {user["email"].strip().lower(): user for user in u if user.get("email")}
+        new_username_index = {user["username"].strip().lower(): user for user in u if user.get("username")}
         # [Bug #001, #002]: Atomic snapshot publication di bawah perlindungan lock
         with _store_lock:
             users = u
@@ -358,7 +358,8 @@ inisialisasi_data_store()
 def find_user(email, password):
     if not email:
         return None
-    kandidat = _users_by_email.get(email.lower())
+    with _store_lock:
+        kandidat = _users_by_email.get(email.strip().lower())
     if kandidat is None:
         keamanan_akun.samakan_waktu(password)       # email tak terdaftar tetap memakan waktu hashing yang sama
         return None
@@ -371,30 +372,34 @@ def get_user(email):
     mencari lagi record aslinya supaya perubahan tersimpan di data_store.)"""
     if not email:
         return None
-    return _users_by_email.get(email.lower())
+    with _store_lock:
+        return _users_by_email.get(email.strip().lower())
 
 
 def email_exists(email):
     if not email:
         return False
-    return email.strip().lower() in _users_by_email
+    with _store_lock:
+        return email.strip().lower() in _users_by_email
 
 
 def username_exists(username, except_user=None):
     if not username:
         return False
     target = username.strip().lower()
-    u = _users_by_username.get(target)
+    with _store_lock:
+        u = _users_by_username.get(target)
     if u is not None:
         return u is not except_user
     return False
 
 
 def add_user(nama, email, password):
+    email_bersih = (email or "").strip().lower()
     pass_hash = sandi.hash_password(password)
     user = {
         "nama": nama,
-        "email": email,
+        "email": email_bersih,
         "password": pass_hash,
         "username": "",
         "prodi": "",
@@ -407,9 +412,10 @@ def add_user(nama, email, password):
         "foto": "",
     }
     user["id"] = repository.simpan_user_baru(user)      # gagal -> error naik ke UI (tidak ada akun hantu di memori)
-    users.append(user)
-    if user.get("email"):
-        _users_by_email[user["email"].lower()] = user
+    with _store_lock:
+        users.append(user)
+        if email_bersih:
+            _users_by_email[email_bersih] = user
     return user
 
 
@@ -419,13 +425,22 @@ def simpan_profil(user=None):
     user = user or current_user
     if user and user.get("email"):
         repository.perbarui_user(user["email"], user)   # gagal -> error naik ke UI (dulu hanya di-print)
-        for i, u in enumerate(users):
-            if u["email"].lower() == user["email"].lower():
-                users[i].update(user)
-                if current_user and current_user["email"].lower() == user["email"].lower():
-                    current_user = users[i]
-                _users_by_email[user["email"].lower()] = users[i]
-                break
+        email_key = user["email"].strip().lower()
+        with _store_lock:
+            for i, u in enumerate(users):
+                if u["email"].strip().lower() == email_key:
+                    old_username = (u.get("username") or "").strip().lower()
+                    users[i].update(user)
+                    new_username = (users[i].get("username") or "").strip().lower()
+                    if old_username and old_username != new_username:
+                        if _users_by_username.get(old_username) is users[i]:
+                            _users_by_username.pop(old_username, None)
+                    if new_username:
+                        _users_by_username[new_username] = users[i]
+                    if current_user and current_user["email"].strip().lower() == email_key:
+                        current_user = users[i]
+                    _users_by_email[email_key] = users[i]
+                    break
 
 
 def minta_otp(email):

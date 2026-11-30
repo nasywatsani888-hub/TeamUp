@@ -31,6 +31,7 @@ class HakAksesDitolak(AturanBisnis):
 
 
 FORMAT_WAKTU = "%Y-%m-%d %H:%M:%S"
+DEFAULT_LIMIT = 500
 KOLOM_PROFIL = ("nama", "username", "prodi", "universitas", "domisili", "bio", "instagram", "foto")
 KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen")
 
@@ -93,9 +94,9 @@ def _bungkus(fungsi):
 
 
 # ================================================================== USERS
-def muat_users(limit=None, offset=0):
+def muat_users(limit=DEFAULT_LIMIT, offset=0):
     """
-    [Bug #010, #045]: Mendukung paginasi SQL dan menghindari intermediate alokasi ganda.
+    [Bug #010, #045, #006]: Mendukung paginasi SQL dan batas aman default untuk membatasi memori.
     Relasi keahlian & pengalaman dimuat terarah hanya untuk user_id yang diambil.
     """
     with db.koneksi() as c:
@@ -231,9 +232,9 @@ def hapus_user(email):
 
 
 # ================================================================== LOMBA
-def muat_lomba(limit=None, offset=0):
+def muat_lomba(limit=DEFAULT_LIMIT, offset=0):
     """
-    [Bug #047]: Iterasi kursor langsung dan opsi paginasi untuk menghemat memori.
+    [Bug #047, #007]: Iterasi kursor langsung dan batas aman default untuk menghemat memori.
     """
     sekarang = _sekarang()
     with db.koneksi() as c:
@@ -336,9 +337,9 @@ def _dict_postingan(r, sekarang):
     }
 
 
-def muat_postingan(email_pemilik=None, status=None, limit=None, offset=0):
+def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=0):
     """
-    [Bug #012, #049]: Memuat postingan lomba dengan dukungan SQL pagination (limit, offset)
+    [Bug #012, #049, #008]: Memuat postingan lomba dengan batasan default dan dukungan SQL pagination.
     dan konversi langsung dari kursor.
     """
     sekarang = _sekarang()
@@ -428,12 +429,13 @@ def tambah_postingan_counter(post_id, kolom, delta=1):
 
 def _petakan_jenis_lomba(kategori):
     """Petakan kategori postingan ke daftar nilai CHECK kolom lomba.jenis."""
+    import re
     k = (kategori or "").lower()
-    if "hackathon" in k:
+    if re.search(r"\bhackathon\b", k):
         return "Hackathon"
-    if "kti" in k or "pkm" in k or "essay" in k:
+    if re.search(r"\b(kti|pkm|essay|karya tulis)\b", k):
         return "KTI/PKM"
-    if "ui" in k or "ux" in k or "desain" in k:
+    if re.search(r"\b(ui/ux|ui|ux|desain|design)\b", k):
         return "Desain/UI-UX"
     return "Lainnya"
 
@@ -441,12 +443,11 @@ def _petakan_jenis_lomba(kategori):
 def _publikasikan_ke_lomba(c, baris, sekarang):
     """
     Salin postingan yang disetujui ke katalog tabel 'lomba' jika belum ada.
-    [Bug #013, #050]: Cek duplikasi berbasis kombinasi Judul & Penyelenggara secara case-insensitive
-    sehingga kompetisi dengan nama sama dari penyelenggara berbeda tidak terbuang keliru.
+    [Bug #013, #050, #009]: Cek duplikasi berbasis indeks case-insensitive judul dan penyelenggara (COLLATE NOCASE).
     """
     penyelenggara = baris["penyelenggara"] or "Penyelenggara Terverifikasi"
     sudah_ada = c.execute(
-        "SELECT id FROM lomba WHERE LOWER(judul) = LOWER(?) AND LOWER(penyelenggara) = LOWER(?)",
+        "SELECT id FROM lomba WHERE judul = ? COLLATE NOCASE AND penyelenggara = ? COLLATE NOCASE",
         (baris["judul"], penyelenggara)
     ).fetchone()
     if sudah_ada:
@@ -495,9 +496,9 @@ def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bag
 
 
 # ================================================================== NOTIFIKASI
-def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=None, offset=0):
+def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_LIMIT, offset=0):
     """
-    [Bug #014, #051]: Paginasi SQL dan memory-safe loading untuk notifikasi pengguna.
+    [Bug #014, #051, #010]: Paginasi SQL dan batasan memori default untuk notifikasi pengguna.
     """
     sekarang = _sekarang()
     with db.koneksi() as c:
@@ -572,7 +573,7 @@ def hapus_notifikasi(notif_id, email_pemilik=None):
 
 
 # ================================================================== RIWAYAT
-def muat_riwayat(email, limit=None, offset=0):
+def muat_riwayat(email, limit=DEFAULT_LIMIT, offset=0):
     """
     [Bug #052]: id lomba yang pernah dibuka user ini, diiterasi langsung tanpa intermediate fetchall.
     """

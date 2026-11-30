@@ -110,11 +110,13 @@ def init_db():
     terkorupsi = False
     try:
         with koneksi() as conn:
+            versi = conn.execute("PRAGMA user_version;").fetchone()[0]
+            ada_tabel = _jumlah_tabel(conn)
+            # [Bug #004]: Jika database sudah pada versi terbaru, lewati quick_check penuh untuk mempercepat startup
+            if ada_tabel and versi == SKEMA_VERSI:
+                return "terbaru"
             if not periksa_integritas(conn):
                 terkorupsi = True
-            else:
-                versi = conn.execute("PRAGMA user_version;").fetchone()[0]
-                ada_tabel = _jumlah_tabel(conn)
     except sqlite3.DatabaseError as exc:
         pesan = str(exc).lower()
         if any(kata in pesan for kata in ("malformed", "corrupt", "not a database", "disk i/o error")):
@@ -195,10 +197,13 @@ def query_all(sql, params=(), limit=None):
     """
     with koneksi() as conn:
         cursor = conn.execute(sql, params)
-        if limit is not None and limit > 0:
+        if limit is not None:
+            lim = int(limit)
+            if lim <= 0:
+                return []
             hasil = []
             for idx, row in enumerate(cursor):
-                if idx >= limit:
+                if idx >= lim:
                     break
                 hasil.append(dict(row))
             return hasil
