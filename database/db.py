@@ -68,12 +68,18 @@ def _jumlah_tabel(conn):
 
 
 def periksa_integritas(conn):
-    """True jika file database SQLite valid dan tidak rusak (corrupt)."""
+    """Kembalikan status integritas: 'ok' jika valid, 'corrupt' jika terbukti rusak.
+    Error operasional (seperti I/O sementara atau izin) dilempar ulang agar tidak memicu penghapusan DB."""
     try:
         res = conn.execute("PRAGMA quick_check;").fetchone()
-        return bool(res and res[0] == "ok")
-    except Exception:
-        return False
+        if res and res[0] == "ok":
+            return "ok"
+        return "corrupt"
+    except sqlite3.DatabaseError as exc:
+        pesan = str(exc).lower()
+        if any(kata in pesan for kata in ("malformed", "corrupt", "not a database")):
+            return "corrupt"
+        raise
 
 
 def init_db():
@@ -110,16 +116,16 @@ def init_db():
     terkorupsi = False
     try:
         with koneksi() as conn:
-            versi = conn.execute("PRAGMA user_version;").fetchone()[0]
-            ada_tabel = _jumlah_tabel(conn)
-            # [Bug #004]: Jika database sudah pada versi terbaru, lewati quick_check penuh untuk mempercepat startup
-            if ada_tabel and versi == SKEMA_VERSI:
-                return "terbaru"
-            if not periksa_integritas(conn):
+            if periksa_integritas(conn) == "corrupt":
                 terkorupsi = True
+            else:
+                versi = conn.execute("PRAGMA user_version;").fetchone()[0]
+                ada_tabel = _jumlah_tabel(conn)
+                if ada_tabel and versi == SKEMA_VERSI:
+                    return "terbaru"
     except sqlite3.DatabaseError as exc:
         pesan = str(exc).lower()
-        if any(kata in pesan for kata in ("malformed", "corrupt", "not a database", "disk i/o error")):
+        if any(kata in pesan for kata in ("malformed", "corrupt", "not a database")):
             terkorupsi = True
         else:
             raise

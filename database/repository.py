@@ -337,12 +337,17 @@ def _dict_postingan(r, sekarang):
     }
 
 
-def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=0):
+def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=0, cursor_dibuat_pada=None, cursor_id=None):
     """
-    [Bug #012, #049, #008]: Memuat postingan lomba dengan batasan default dan dukungan SQL pagination.
-    dan konversi langsung dari kursor.
+    Memuat postingan lomba secara terpaginasi (mendukung keyset cursor atau offset terbatas).
+    Batas aman selalu diterapkan agar memori tidak membengkak meski limit=None.
     """
     sekarang = _sekarang()
+    lim = DEFAULT_LIMIT if limit is None else int(limit)
+    if lim <= 0:
+        return []
+    lim = min(lim, DEFAULT_LIMIT * 4)
+
     with db.koneksi() as c:
         sql = "SELECT p.*, u.email AS pemilik FROM postingan p JOIN users u ON u.id = p.user_id"
         kondisi = []
@@ -353,16 +358,20 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
         if status:
             kondisi.append("p.status = ?")
             params.append(status)
+        if cursor_dibuat_pada is not None and cursor_id is not None:
+            kondisi.append("(p.dibuat_pada < ? OR (p.dibuat_pada = ? AND p.id < ?))")
+            params.extend([cursor_dibuat_pada, cursor_dibuat_pada, int(cursor_id)])
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY p.dibuat_pada DESC, p.id DESC"
-        if limit is not None:
-            lim = int(limit)
-            off = max(0, int(offset or 0))
-            if lim <= 0:
-                return []
+
+        off = max(0, int(offset or 0))
+        if cursor_dibuat_pada is None and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
+        else:
+            sql += " LIMIT ?"
+            params.append(lim)
 
         cur = c.execute(sql, params)
         return [_dict_postingan(r, sekarang) for r in cur]
@@ -371,13 +380,18 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
 @_bungkus
 def tambah_postingan(email_pemilik, data):
     """CREATE: postingan baru, status awal Ditangguhkan. Mengembalikan id baru."""
+    gambar_val = data.get("gambar")
+    if isinstance(gambar_val, (list, tuple)):
+        gambar_utama = gambar_val[0] if gambar_val else ""
+    else:
+        gambar_utama = gambar_val or ""
     with db.koneksi() as c:
         cur = c.execute(
             "INSERT INTO postingan(user_id, judul, kategori, penyelenggara, deskripsi, tanggal_lomba, tenggat_lomba, "
             "link, kontak, poster, dokumen, gambar, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (_id_user(c, email_pemilik), data["judul"], data["kategori"], data["penyelenggara"], data.get("deskripsi", ""),
              _iso(data.get("tanggal_lomba")), _iso(data.get("tenggat_lomba")), data.get("link", ""), enkripsi.enkripsi_teks(data.get("kontak", "")),
-             data.get("poster", ""), data.get("dokumen", ""), (data.get("gambar") or [""])[0], data.get("remark", "Pengajuan baru pengguna")))
+             data.get("poster", ""), data.get("dokumen", ""), gambar_utama, data.get("remark", "Pengajuan baru pengguna")))
         return cur.lastrowid
 
 

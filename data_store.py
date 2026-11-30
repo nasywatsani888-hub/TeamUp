@@ -295,20 +295,45 @@ otp_code = ""            # (tidak dipakai lagi) kode OTP TIDAK disimpan di memor
 _store_lock = threading.Lock()
 _users_by_email = {}
 _users_by_username = {}
+_lomba_by_id = {}
+_snapshot = {
+    "users": users,
+    "users_by_email": _users_by_email,
+    "users_by_username": _users_by_username,
+    "lomba_list": lomba_list,
+    "lomba_by_id": _lomba_by_id,
+    "postingan_list": postingan_list,
+    "notifikasi_list": notifikasi_list,
+}
+
+
+def ambil_snapshot():
+    """Mengembalikan referensi snapshot atomik tunggal dari seluruh koleksi data_store."""
+    return _snapshot
 
 
 def _bangun_indeks_user():
-    """Membangun indeks hash map O(1) untuk pencarian user berdasarkan email dan username."""
-    global _users_by_email, _users_by_username
+    """Membangun indeks hash map O(1) untuk pencarian user dan lomba."""
+    global _users_by_email, _users_by_username, _lomba_by_id, _snapshot
     with _store_lock:
         _users_by_email = {u["email"].strip().lower(): u for u in users if u.get("email")}
         _users_by_username = {u["username"].strip().lower(): u for u in users if u.get("username")}
+        _lomba_by_id = {item["id"]: item for item in lomba_list if "id" in item}
+        _snapshot = {
+            "users": users,
+            "users_by_email": _users_by_email,
+            "users_by_username": _users_by_username,
+            "lomba_list": lomba_list,
+            "lomba_by_id": _lomba_by_id,
+            "postingan_list": postingan_list,
+            "notifikasi_list": notifikasi_list,
+        }
 
 
 def inisialisasi_data_store():
     """Inisialisasi basis data dan muat koleksi awal ke memori secara atomic.
-    Menggunakan variabel lokal sebelum menimpa global agar tidak meninggalkan state parsial jika gagal."""
-    global users, _users_by_email, _users_by_username, lomba_list, postingan_list, notifikasi_list
+    Menggunakan variabel lokal sebelum mem-publish snapshot tunggal agar pembaca melihat state konsisten."""
+    global users, _users_by_email, _users_by_username, lomba_list, _lomba_by_id, postingan_list, notifikasi_list, _snapshot
     try:
         from database.seeder import seed_database
         seed_database()
@@ -318,14 +343,25 @@ def inisialisasi_data_store():
         n = repository.muat_notifikasi()
         new_email_index = {user["email"].strip().lower(): user for user in u if user.get("email")}
         new_username_index = {user["username"].strip().lower(): user for user in u if user.get("username")}
-        # [Bug #001, #002]: Atomic snapshot publication di bawah perlindungan lock
+        new_lomba_index = {item["id"]: item for item in l if "id" in item}
+        new_snapshot = {
+            "users": u,
+            "users_by_email": new_email_index,
+            "users_by_username": new_username_index,
+            "lomba_list": l,
+            "lomba_by_id": new_lomba_index,
+            "postingan_list": p,
+            "notifikasi_list": n,
+        }
         with _store_lock:
             users = u
             _users_by_email = new_email_index
             _users_by_username = new_username_index
             lomba_list = l
+            _lomba_by_id = new_lomba_index
             postingan_list = p
             notifikasi_list = n
+            _snapshot = new_snapshot
         return True
     except Exception as _e:
         penanganan_error.laporkan(_e, "inisialisasi_data_store")
@@ -334,17 +370,27 @@ def inisialisasi_data_store():
 
 
 def segarkan_dari_db():
-    """Muat ulang katalog lomba, postingan, dan notifikasi dari SQLite secara atomic agar perubahan langsung terlihat."""
-    global lomba_list, postingan_list, notifikasi_list
+    """Muat ulang katalog lomba, postingan, dan notifikasi dari SQLite secara atomic melalui snapshot tunggal."""
+    global lomba_list, _lomba_by_id, postingan_list, notifikasi_list, _snapshot
     try:
         l = repository.muat_lomba()
         p = repository.muat_postingan()
         n = repository.muat_notifikasi()
-        # [Bug #002]: Atomic assignment di bawah perlindungan lock
+        new_lomba_index = {item["id"]: item for item in l if "id" in item}
         with _store_lock:
             lomba_list = l
+            _lomba_by_id = new_lomba_index
             postingan_list = p
             notifikasi_list = n
+            _snapshot = {
+                "users": users,
+                "users_by_email": _users_by_email,
+                "users_by_username": _users_by_username,
+                "lomba_list": l,
+                "lomba_by_id": new_lomba_index,
+                "postingan_list": p,
+                "notifikasi_list": n,
+            }
         return True
     except Exception as _e:
         penanganan_error.laporkan(_e, "segarkan_dari_db")
@@ -450,18 +496,21 @@ def minta_otp(email):
     'pesan' hanya untuk kanal SIMULASI email (aplikasi ini belum mengirim email sungguhan). Layar aplikasi
     sendiri memberi jawaban yang SAMA untuk email terdaftar maupun tidak (mencegah menebak email yang punya akun)."""
     global reset_email
-    reset_email = email
     if not email_exists(email):
         penanganan_error.catat_keamanan("otp_email_tidak_terdaftar", email=email)
         return None, "Tidak ada email yang dikirim: alamat ini tidak terdaftar. (Pesan simulasi, tidak tampil di layar aplikasi.)"
-    return keamanan_akun.buat_otp(email)
+    kode, pesan = keamanan_akun.buat_otp(email)
+    if kode is not None:
+        reset_email = email
+    return kode, pesan
 
 
-def verifikasi_otp(kode):
+def verifikasi_otp(kode, email=None):
     """Cocokkan kode OTP untuk email yang sedang reset password. Mengembalikan (ok, pesan)."""
-    ok, pesan = keamanan_akun.periksa_otp(reset_email, kode)
+    target_email = email if email is not None else reset_email
+    ok, pesan = keamanan_akun.periksa_otp(target_email, kode)
     if not ok:
-        penanganan_error.catat_keamanan("otp_salah", email=reset_email)
+        penanganan_error.catat_keamanan("otp_salah", email=target_email)
     return ok, pesan
 
 
@@ -492,14 +541,20 @@ def is_biodata_complete(user):
 
 
 def get_lomba(lomba_id):
-    for lomba in lomba_list:
-        if lomba["id"] == lomba_id:
-            try:
-                repository.tambah_lomba_dilihat(lomba_id)
-                lomba["dilihat"] = lomba.get("dilihat", 0) + 1
-            except Exception as e:
-                penanganan_error.laporkan(e, "tambah_lomba_dilihat")
-            return lomba
+    snap = _snapshot
+    lomba = snap["lomba_by_id"].get(lomba_id)
+    if lomba is None:
+        for item in snap["lomba_list"]:
+            if item.get("id") == lomba_id:
+                lomba = item
+                break
+    if lomba is not None:
+        try:
+            repository.tambah_lomba_dilihat(lomba_id)
+            lomba["dilihat"] = lomba.get("dilihat", 0) + 1
+        except Exception as e:
+            penanganan_error.laporkan(e, "tambah_lomba_dilihat")
+        return lomba
     return None
 
 
@@ -508,8 +563,9 @@ def get_upcoming(count):
     if count <= 0:
         return []
     import heapq
+    snap = _snapshot
     # [Bug #005]: Gunakan default 999999 agar kompetisi tanpa sisa_hari tidak diurutkan paling awal
-    return heapq.nsmallest(count, lomba_list, key=lambda lomba: lomba.get("sisa_hari", 999999))
+    return heapq.nsmallest(count, snap["lomba_list"], key=lambda lomba: lomba.get("sisa_hari", 999999))
 
 
 def add_to_history(lomba_id):
@@ -612,7 +668,10 @@ def _cocok_anggota(lomba, pilihan):
             if not any(awal <= b and akhir >= a for a, b in _RENTANG_ANGGOTA.values()):
                 return True
         else:
-            a, b = _RENTANG_ANGGOTA[opsi]
+            rentang = _RENTANG_ANGGOTA.get(opsi)
+            if rentang is None:
+                continue
+            a, b = rentang
             if awal <= b and akhir >= a:
                 return True
     return False
