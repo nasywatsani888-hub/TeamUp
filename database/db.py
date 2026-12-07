@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import time
 import unicodedata
+import uuid
 from contextlib import contextmanager
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -50,11 +51,15 @@ def get_connection():
     - busy_timeout = 5000: tunggu hingga 5 detik saat database terkunci.
     """
     conn = sqlite3.connect(DB_PATH, timeout=5.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    conn.execute("PRAGMA journal_mode = WAL;")
-    conn.execute("PRAGMA busy_timeout = 5000;")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
+        return conn
+    except Exception:
+        conn.close()
+        raise
 
 
 @contextmanager
@@ -101,11 +106,12 @@ def _kolom_tabel(conn, nama_tabel):
 
 
 def _pecah_perintah_sql(skrip):
-    """Pecah skrip SQL menjadi daftar statement terpisah tanpa memakai executescript (menjaga atomisitas transaksi)."""
+    """Pecah skrip SQL menjadi daftar statement utuh yang aman bagi blok TRIGGER dan transaksi."""
     s = skrip or ""
     n = len(s)
     i = 0
     mulai = 0
+    ada_kode = False
     hasil = []
     while i < n:
         ch = s[i]
@@ -118,22 +124,33 @@ def _pecah_perintah_sql(skrip):
             i = n if tutup == -1 else tutup + 2
             continue
         if ch in ("'", '"', "`"):
+            ada_kode = True
             i = _lewati_literal_atau_identifier(s, i, ch)
             continue
         if ch == "[":
+            ada_kode = True
             tutup = s.find("]", i + 1)
             i = n if tutup == -1 else tutup + 1
             continue
         if ch == ";":
-            potongan = s[mulai:i].strip()
-            if potongan:
-                hasil.append(potongan)
+            if not ada_kode:
+                i += 1
+                mulai = i
+                continue
+            kandidat = s[mulai:i + 1].strip()
+            if sqlite3.complete_statement(kandidat):
+                hasil.append(kandidat)
+                i += 1
+                mulai = i
+                ada_kode = False
+                continue
             i += 1
-            mulai = i
             continue
+        if not ch.isspace():
+            ada_kode = True
         i += 1
     sisa = s[mulai:].strip()
-    if sisa:
+    if ada_kode and sisa:
         hasil.append(sisa)
     return hasil
 
@@ -162,7 +179,8 @@ def _migrasikan_skema_in_place(conn, schema_sql):
             conn.execute("ALTER TABLE lomba ADD COLUMN judul_norm TEXT NOT NULL DEFAULT '';")
         if "penyelenggara_norm" not in kol_lomba:
             conn.execute("ALTER TABLE lomba ADD COLUMN penyelenggara_norm TEXT NOT NULL DEFAULT '';")
-        last_id = 0
+        baris_min = conn.execute("SELECT MIN(id) AS min_id FROM lomba").fetchone()
+        last_id = (baris_min["min_id"] - 1) if baris_min and baris_min["min_id"] is not None else 0
         while True:
             batch = conn.execute(
                 "SELECT id, judul, penyelenggara FROM lomba "
@@ -187,6 +205,61 @@ def _migrasikan_skema_in_place(conn, schema_sql):
             )
 
     _jalankan_skema_transaksional(conn, schema_sql)
+
+
+def _buat_file_eksklusif(prefiks, akhiran=".bak"):
+    """Buat file tujuan baru secara eksklusif (anti-tabrakan dengan UUID) dan kembalikan jalurnya."""
+    for _ in range(32):
+        kandidat = f"{prefiks}_{int(time.time())}_{uuid.uuid4().hex[:12]}{akhiran}"
+        try:
+            fd = os.open(kandidat, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+            return kandidat
+        except FileExistsError:
+            continue
+    raise RuntimeError(f"Gagal membuat berkas cadangan eksklusif untuk '{prefiks}'.")
+
+
+def _cadangkan_korup_eksklusif(db_path):
+    """Cadangkan file database korup (+ WAL/SHM) dengan nama ber-UUID secara eksklusif."""
+    pasangan_sumber = [
+        (db_path + akhiran, akhiran)
+        for akhiran in ("", "-wal", "-shm")
+        if os.path.exists(db_path + akhiran)
+    ]
+    if not pasangan_sumber:
+        return
+    for _ in range(16):
+        prefiks_bak = f"{db_path}.corrupt_{int(time.time())}_{uuid.uuid4().hex[:12]}.bak"
+        terbuat = []
+        tabrakan = False
+        try:
+            for sumber, akhiran in pasangan_sumber:
+                tujuan = f"{prefiks_bak}{akhiran}"
+                try:
+                    fd = os.open(tujuan, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    tabrakan = True
+                    break
+                terbuat.append(tujuan)
+                with open(sumber, "rb") as src, os.fdopen(fd, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                shutil.copystat(sumber, tujuan)
+            if not tabrakan:
+                return
+        except OSError as exc:
+            for berkas_gagal in terbuat:
+                try:
+                    os.remove(berkas_gagal)
+                except OSError:
+                    pass
+            raise RuntimeError(f"Gagal mencadangkan berkas database korup '{db_path}': {exc}") from exc
+        for berkas_batal in terbuat:
+            try:
+                os.remove(berkas_batal)
+            except OSError:
+                pass
+    raise RuntimeError(f"Gagal menemukan nama cadangan unik untuk database korup '{db_path}'.")
 
 
 def init_db():
@@ -254,15 +327,7 @@ def init_db():
         _jalur_terverifikasi.pop(abs_db, None)
         # Pemulihan otomatis jika file database BENAR-BENAR korup
         if os.path.exists(DB_PATH):
-            corrupt_bak = f"{DB_PATH}.corrupt_{int(time.time())}.bak"
-            # [Bug #004]: Cadangkan semua berkas; hentikan pemulihan jika ada backup yang gagal
-            for akhiran in ("", "-wal", "-shm"):
-                berkas = DB_PATH + akhiran
-                if os.path.exists(berkas):
-                    try:
-                        shutil.copy2(berkas, f"{corrupt_bak}{akhiran}")
-                    except OSError as exc:
-                        raise RuntimeError(f"Gagal mencadangkan berkas database korup '{berkas}': {exc}") from exc
+            _cadangkan_korup_eksklusif(DB_PATH)
             for akhiran in ("", "-wal", "-shm"):
                 berkas = DB_PATH + akhiran
                 if os.path.exists(berkas):
@@ -284,7 +349,7 @@ def init_db():
         return "terbaru"
 
     if ada_tabel and versi < SKEMA_VERSI:
-        backup_path = f"{DB_PATH}.v{versi}.bak"
+        backup_path = _buat_file_eksklusif(f"{DB_PATH}.v{versi}", ".bak")
         # [Bug #008]: Gunakan PRAGMA wal_checkpoint dan backup API resmi SQLite sebelum migrasi in-place
         with koneksi() as conn:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -322,15 +387,19 @@ class _QueryIterator:
 
     def __init__(self, sql, params=(), batch_size=200):
         self._ukuran = max(1, int(batch_size or 200))
-        self._conn = get_connection()
-        try:
-            self._cursor = self._conn.execute(sql, params)
-        except Exception:
-            self._conn.close()
-            raise
+        self._tertutup = True
+        self._conn = None
+        self._cursor = None
         self._buffer = []
         self._idx = 0
-        self._tertutup = False
+        conn = get_connection()
+        try:
+            self._cursor = conn.execute(sql, params)
+            self._conn = conn
+            self._tertutup = False
+        except Exception:
+            conn.close()
+            raise
 
     def __enter__(self):
         return self
@@ -360,13 +429,15 @@ class _QueryIterator:
         return item
 
     def close(self):
-        if not self._tertutup:
+        if not getattr(self, "_tertutup", True):
             self._tertutup = True
             self._buffer = []
             try:
-                self._cursor.close()
+                if self._cursor is not None:
+                    self._cursor.close()
             finally:
-                self._conn.close()
+                if self._conn is not None:
+                    self._conn.close()
 
     def __del__(self):
         self.close()
@@ -485,6 +556,10 @@ def execute_commit(sql, params=(), kembalikan="auto"):
     """Jalankan INSERT / REPLACE / UPDATE / DELETE lalu simpan (commit).
     Mengembalikan lastrowid untuk INSERT/REPLACE dan rowcount untuk UPDATE/DELETE,
     atau sesuai argumen eksplisit `kembalikan` ('auto', 'lastrowid', 'rowcount')."""
+    if kembalikan not in ("auto", "lastrowid", "rowcount"):
+        raise ValueError(
+            f"Nilai kembalikan tidak valid: '{kembalikan}'. Gunakan 'auto', 'lastrowid', atau 'rowcount'."
+        )
     with koneksi() as conn:
         cursor = conn.execute(sql, params)
         if kembalikan == "lastrowid":

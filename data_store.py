@@ -110,18 +110,24 @@ URUTAN_OPSI = ["Nama A-Z", "Nama Z-A"]
 
 def _hitung_sisa_hari(tenggat_iso):
     """Hitung sisa hari menuju tenggat pendaftaran dari tanggal hari ini."""
-    if isinstance(tenggat_iso, date) and not isinstance(tenggat_iso, datetime):
+    if isinstance(tenggat_iso, datetime):
+        tenggat = tenggat_iso.astimezone().date() if tenggat_iso.tzinfo is not None else tenggat_iso.date()
+        return max(0, (tenggat - date.today()).days)
+    if isinstance(tenggat_iso, date):
         return max(0, (tenggat_iso - date.today()).days)
     if not isinstance(tenggat_iso, str):
         return 0
     teks = tenggat_iso.strip()
+    if not teks:
+        return 0
     try:
         tenggat = date.fromisoformat(teks)
     except ValueError:
         try:
-            tenggat = datetime.fromisoformat(teks).date()
+            dt = datetime.fromisoformat(teks)
         except ValueError:
             return 0
+        tenggat = dt.astimezone().date() if dt.tzinfo is not None else dt.date()
     return max(0, (tenggat - date.today()).days)
 
 
@@ -378,11 +384,13 @@ def _bangun_peta_user(daftar_users, sumber="data_store"):
 
 
 def _bangun_indeks_user():
-    """Membangun indeks hash map O(1) in-memory untuk user dan lomba dengan validasi duplikat."""
+    """Membangun indeks hash map O(1) in-memory untuk user dan lomba secara atomik di bawah lock."""
     global _users_by_email, _users_by_username, _lomba_by_id
-    email_index, username_index = _bangun_peta_user(users, "_bangun_indeks_user")
-    lomba_index = {item["id"]: item for item in lomba_list if "id" in item}
     with _store_lock:
+        snapshot_users = list(users)
+        snapshot_lomba = list(lomba_list)
+        email_index, username_index = _bangun_peta_user(snapshot_users, "_bangun_indeks_user")
+        lomba_index = {item["id"]: item for item in snapshot_lomba if "id" in item}
         _users_by_email = email_index
         _users_by_username = username_index
         _lomba_by_id = lomba_index
@@ -603,65 +611,85 @@ def is_biodata_complete(user):
 _pending_dilihat = {}
 _dilihat_cond = threading.Condition()
 _worker_dilihat_thread = None
-_worker_dilihat_stop = False
+_worker_dilihat_stop = threading.Event()
 
 
-def _jalankan_worker_dilihat():
-    """Jalankan satu worker daemon tunggal yang dapat di-join saat aplikasi keluar."""
-    global _worker_dilihat_thread
-    with _dilihat_cond:
-        if _worker_dilihat_thread is not None and _worker_dilihat_thread.is_alive():
-            return
-        _worker_dilihat_stop = False
-
-        def _loop():
-            while True:
-                with _dilihat_cond:
-                    while not _pending_dilihat and not _worker_dilihat_stop:
-                        _dilihat_cond.wait(timeout=1.0)
-                    if not _pending_dilihat and _worker_dilihat_stop:
-                        return
-                    batch = list(_pending_dilihat.items())
-                    _pending_dilihat.clear()
-                    _dilihat_cond.notify_all()
-                for lid, delta in batch:
-                    try:
-                        repository.tambah_lomba_dilihat(lid, delta=delta)
-                    except Exception as e:
-                        penanganan_error.laporkan(e, "tambah_lomba_dilihat")
-
-        _worker_dilihat_thread = threading.Thread(target=_loop, daemon=True)
-        _worker_dilihat_thread.start()
-
-
-def _tulis_lomba_dilihat_async(lomba_id):
-    """Gabungkan (coalesce) pembaruan counter dilihat per lomba agar tidak ada increment yang hilang."""
-    _jalankan_worker_dilihat()
-    with _dilihat_cond:
-        if _worker_dilihat_stop:
-            return
-        _pending_dilihat[lomba_id] = _pending_dilihat.get(lomba_id, 0) + 1
-        _dilihat_cond.notify_all()
-
-
-def tutup_worker_dilihat(timeout=2.0):
-    """Hentikan worker, tunggu batch in-flight selesai (join), lalu kuras sisa counter sebelum keluar."""
-    global _worker_dilihat_stop, _worker_dilihat_thread
-    with _dilihat_cond:
-        _worker_dilihat_stop = True
-        _dilihat_cond.notify_all()
-        worker_ref = _worker_dilihat_thread
-    if worker_ref is not None and worker_ref.is_alive():
-        worker_ref.join(timeout=timeout)
-    with _dilihat_cond:
-        batch = list(_pending_dilihat.items())
-        _pending_dilihat.clear()
-        _worker_dilihat_thread = None
+def _kirim_batch_dilihat(batch, sumber):
+    """Kirim batch pembaruan counter dilihat ke SQLite di luar lock worker."""
     for lid, delta in batch:
         try:
             repository.tambah_lomba_dilihat(lid, delta=delta)
         except Exception as e:
-            penanganan_error.laporkan(e, "tutup_worker_dilihat")
+            penanganan_error.laporkan(e, sumber)
+
+
+def _mulai_worker_dilihat_terkunci():
+    """Pastikan satu worker counter dilihat berjalan (pemanggil harus memegang _dilihat_cond)."""
+    global _worker_dilihat_thread
+    if _worker_dilihat_thread is not None and _worker_dilihat_thread.is_alive():
+        return
+    _worker_dilihat_stop.clear()
+    stop_event = _worker_dilihat_stop
+
+    def _loop():
+        while True:
+            with _dilihat_cond:
+                while not _pending_dilihat and not stop_event.is_set():
+                    _dilihat_cond.wait(timeout=1.0)
+                if not _pending_dilihat and stop_event.is_set():
+                    return
+                batch = list(_pending_dilihat.items())
+                _pending_dilihat.clear()
+                _dilihat_cond.notify_all()
+            _kirim_batch_dilihat(batch, "tambah_lomba_dilihat")
+
+    _worker_dilihat_thread = threading.Thread(target=_loop, daemon=True)
+    _worker_dilihat_thread.start()
+
+
+def _jalankan_worker_dilihat():
+    """Jalankan satu worker daemon tunggal yang dapat di-join saat aplikasi keluar."""
+    with _dilihat_cond:
+        _mulai_worker_dilihat_terkunci()
+
+
+def _tulis_lomba_dilihat_async(lomba_id):
+    """Gabungkan (coalesce) pembaruan counter dilihat per lomba agar tidak ada increment yang hilang."""
+    kirim_langsung = False
+    with _dilihat_cond:
+        _mulai_worker_dilihat_terkunci()
+        if _worker_dilihat_stop.is_set():
+            kirim_langsung = True
+        else:
+            _pending_dilihat[lomba_id] = _pending_dilihat.get(lomba_id, 0) + 1
+            _dilihat_cond.notify_all()
+    if kirim_langsung:
+        _kirim_batch_dilihat([(lomba_id, 1)], "tambah_lomba_dilihat")
+
+
+def tutup_worker_dilihat(timeout=None):
+    """Hentikan worker counter dilihat, tunggu penulisan DB selesai, lalu kuras sisa antrean.
+    Default timeout=None menunggu penulisan in-flight selesai; mengembalikan False jika join melebihi timeout."""
+    global _worker_dilihat_thread
+    with _dilihat_cond:
+        _worker_dilihat_stop.set()
+        _dilihat_cond.notify_all()
+        worker_ref = _worker_dilihat_thread
+    if worker_ref is not None and worker_ref.is_alive():
+        worker_ref.join(timeout=timeout)
+        if worker_ref.is_alive():
+            penanganan_error.laporkan(
+                TimeoutError("Worker counter dilihat masih menulis ke database saat penutupan."),
+                "tutup_worker_dilihat",
+            )
+            return False
+    with _dilihat_cond:
+        batch = list(_pending_dilihat.items())
+        _pending_dilihat.clear()
+        if _worker_dilihat_thread is worker_ref:
+            _worker_dilihat_thread = None
+    _kirim_batch_dilihat(batch, "tutup_worker_dilihat")
+    return True
 
 
 atexit.register(tutup_worker_dilihat)

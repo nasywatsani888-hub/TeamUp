@@ -34,7 +34,7 @@ class HakAksesDitolak(AturanBisnis):
 FORMAT_WAKTU = "%Y-%m-%d %H:%M:%S"
 DEFAULT_LIMIT = 500
 MAX_LIMIT = DEFAULT_LIMIT * 4
-MAX_OFFSET = 5000
+MAX_RELASI_PER_ITEM = 50
 KOLOM_PROFIL = ("nama", "username", "prodi", "universitas", "domisili", "bio", "instagram", "foto")
 
 
@@ -47,14 +47,20 @@ def _batas_halaman(limit):
 
 
 def _validasi_offset(offset):
-    """Batasi offset agar query tidak memindai terlalu banyak baris; arahkan ke keyset cursor untuk halaman dalam."""
+    """Tolak paginasi OFFSET non-nol agar query hanya memakai keyset cursor + LIMIT."""
+    if offset is None or offset == "":
+        return 0
+    if isinstance(offset, bool):
+        raise DataTidakValid(f"Nilai offset tidak valid: {offset}")
     try:
-        off = max(0, int(offset or 0))
+        off = int(offset)
     except (TypeError, ValueError) as exc:
         raise DataTidakValid(f"Nilai offset tidak valid: {offset}") from exc
-    if off > MAX_OFFSET:
-        raise DataTidakValid(f"Offset melebihi batas maksimum ({MAX_OFFSET}); gunakan keyset cursor.")
-    return off
+    if off != 0:
+        raise DataTidakValid(
+            "Paginasi OFFSET dinonaktifkan untuk mencegah pemindaian baris mendalam; gunakan keyset cursor."
+        )
+    return 0
 
 
 def _validasi_cursor_id(cursor_id):
@@ -65,15 +71,17 @@ def _validasi_cursor_id(cursor_id):
         raise DataTidakValid(f"Nilai cursor_id tidak valid: {cursor_id}") from exc
 
 
-def _validasi_cursor_waktu(cursor_waktu):
+def _validasi_cursor_waktu(cursor_waktu, presisi_ms=False):
     """Validasi dan normalisasi cursor timestamp ke waktu lokal kanonik FORMAT_WAKTU."""
     try:
         dt = datetime.fromisoformat(str(cursor_waktu).strip())
         if dt.tzinfo is not None:
             dt = dt.astimezone().replace(tzinfo=None)
+        if presisi_ms:
+            return dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
         return dt.strftime(FORMAT_WAKTU)
     except (TypeError, ValueError) as exc:
-        raise DataTidakValid(f"Format cursor_dibuat_pada tidak valid: {cursor_waktu}") from exc
+        raise DataTidakValid(f"Format cursor timestamp tidak valid: {cursor_waktu}") from exc
 KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen")
 
 
@@ -109,10 +117,23 @@ def _dari_iso(teks):
     return date.fromisoformat(teks) if teks else None
 
 
-def _chunk_list(lst, size=500):
+def _chunk_list(lst, size=499):
     """Pecah list menjadi potongan maksimal 'size' elemen untuk mencegah batas variabel bind SQLite."""
     for i in range(0, len(lst), size):
         yield lst[i:i + size]
+
+
+def _isi_relasi_terbatas(conn, parent_ids, sql_template, col_parent, col_nilai, batas=MAX_RELASI_PER_ITEM):
+    """Muat relasi 1-ke-N per induk secara terpaginasi (batas ROW_NUMBER SQL + batas list Python)."""
+    hasil = {}
+    for chunk in _chunk_list(parent_ids, 499):
+        p_chunk = ",".join("?" for _ in chunk)
+        sql = sql_template.format(p_chunk=p_chunk)
+        for r in conn.execute(sql, (*chunk, batas)):
+            daftar = hasil.setdefault(r[col_parent], [])
+            if len(daftar) < batas:
+                daftar.append(r[col_nilai])
+    return hasil
 
 
 def teks_tim(tim_min, tim_maks):
@@ -137,13 +158,13 @@ def _bungkus(fungsi):
 # ================================================================== USERS
 def muat_users(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
     """
-    Memuat pengguna secara terpaginasi (mendukung keyset cursor_id atau offset terbatas)
-    dengan batas aman agar tidak pernah memuat seluruh tabel tanpa LIMIT.
+    Memuat pengguna secara terpaginasi berbasis keyset cursor_id dengan batas relasi per user (MAX_RELASI_PER_ITEM).
+    Parameter offset dipertahankan hanya untuk kompatibilitas tanda tangan (harus 0/None).
     """
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    off = _validasi_offset(offset) if cursor_id is None else 0
+    _validasi_offset(offset)
     cid = _validasi_cursor_id(cursor_id) if cursor_id is not None else None
     with db.koneksi() as c:
         sql = "SELECT * FROM users"
@@ -151,13 +172,8 @@ def muat_users(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
         if cid is not None:
             sql += " WHERE id > ?"
             params.append(cid)
-        sql += " ORDER BY id"
-        if cid is None and off > 0:
-            sql += " LIMIT ? OFFSET ?"
-            params.extend([lim, off])
-        else:
-            sql += " LIMIT ?"
-            params.append(lim)
+        sql += " ORDER BY id LIMIT ?"
+        params.append(lim)
 
         cur = c.execute(sql, params)
         baris = list(cur)
@@ -165,24 +181,31 @@ def muat_users(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
             return []
 
         user_ids = [r["id"] for r in baris]
-
-        keahlian, pengalaman = {}, {}
-        for chunk in _chunk_list(user_ids, 500):
-            p_chunk = ",".join("?" for _ in chunk)
-            q_keahlian = (
-                f"SELECT uk.user_id, k.nama FROM user_keahlian uk "
-                f"JOIN keahlian k ON k.id = uk.keahlian_id "
-                f"WHERE uk.user_id IN ({p_chunk}) ORDER BY uk.rowid"
-            )
-            for r in c.execute(q_keahlian, chunk):
-                keahlian.setdefault(r["user_id"], []).append(r["nama"])
-
-            q_pengalaman = (
-                f"SELECT user_id, judul FROM pengalaman "
-                f"WHERE user_id IN ({p_chunk}) ORDER BY id"
-            )
-            for r in c.execute(q_pengalaman, chunk):
-                pengalaman.setdefault(r["user_id"], []).append(r["judul"])
+        keahlian = _isi_relasi_terbatas(
+            c,
+            user_ids,
+            "SELECT user_id, nama FROM ("
+            "SELECT uk.user_id, k.nama, "
+            "ROW_NUMBER() OVER (PARTITION BY uk.user_id ORDER BY uk.rowid) AS rn "
+            "FROM user_keahlian uk JOIN keahlian k ON k.id = uk.keahlian_id "
+            "WHERE uk.user_id IN ({p_chunk})"
+            ") WHERE rn <= ? ORDER BY user_id, rn",
+            "user_id",
+            "nama",
+            batas=MAX_RELASI_PER_ITEM,
+        )
+        pengalaman = _isi_relasi_terbatas(
+            c,
+            user_ids,
+            "SELECT user_id, judul FROM ("
+            "SELECT user_id, judul, "
+            "ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id) AS rn "
+            "FROM pengalaman WHERE user_id IN ({p_chunk})"
+            ") WHERE rn <= ? ORDER BY user_id, rn",
+            "user_id",
+            "judul",
+            batas=MAX_RELASI_PER_ITEM,
+        )
 
     return [{
         "id": r["id"], "nama": r["nama"], "email": r["email"], "password": r["password"], "username": r["username"] or "",
@@ -233,7 +256,7 @@ def _tulis_keahlian(c, user_id, daftar):
 
 def _tulis_pengalaman(c, user_id, daftar):
     c.execute("DELETE FROM pengalaman WHERE user_id = ?", (user_id,))
-    c.executemany("INSERT INTO pengalaman(user_id, judul) VALUES (?, ?)", [(user_id, judul) for judul in daftar])
+    c.executemany("INSERT INTO pengalaman(user_id, judul) VALUES (?, ?)", ((user_id, judul) for judul in daftar))
 
 
 @_bungkus
@@ -283,12 +306,13 @@ def hapus_user(email):
 # ================================================================== LOMBA
 def muat_lomba(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
     """
-    Memuat lomba secara terpaginasi dengan batas aman agar tidak memuat tanpa LIMIT.
+    Memuat lomba secara terpaginasi berbasis keyset cursor_id tanpa pemindaian OFFSET.
+    Parameter offset dipertahankan untuk kompatibilitas tanda tangan (harus 0/None).
     """
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    off = _validasi_offset(offset) if cursor_id is None else 0
+    _validasi_offset(offset)
     cid = _validasi_cursor_id(cursor_id) if cursor_id is not None else None
     sekarang = _sekarang()
     with db.koneksi() as c:
@@ -297,13 +321,8 @@ def muat_lomba(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
         if cid is not None:
             sql += " WHERE id > ?"
             params.append(cid)
-        sql += " ORDER BY id"
-        if cid is None and off > 0:
-            sql += " LIMIT ? OFFSET ?"
-            params.extend([lim, off])
-        else:
-            sql += " LIMIT ?"
-            params.append(lim)
+        sql += " ORDER BY id LIMIT ?"
+        params.append(lim)
 
         cur = c.execute(sql, params)
         baris = list(cur)
@@ -311,16 +330,42 @@ def muat_lomba(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
             return []
 
         lomba_ids = [r["id"] for r in baris]
-
-        syarat, poster, jenjang = {}, {}, {}
-        for chunk in _chunk_list(lomba_ids, 500):
-            p_chunk = ",".join("?" for _ in chunk)
-            for r in c.execute(f"SELECT lomba_id, isi_syarat FROM syarat_lomba WHERE lomba_id IN ({p_chunk}) ORDER BY lomba_id, urutan", chunk):
-                syarat.setdefault(r["lomba_id"], []).append(r["isi_syarat"])
-            for r in c.execute(f"SELECT lomba_id, nama_file FROM poster_lomba WHERE lomba_id IN ({p_chunk}) ORDER BY id", chunk):
-                poster.setdefault(r["lomba_id"], []).append(r["nama_file"])
-            for r in c.execute(f"SELECT lomba_id, jenjang FROM lomba_jenjang WHERE lomba_id IN ({p_chunk}) ORDER BY lomba_id, rowid", chunk):
-                jenjang.setdefault(r["lomba_id"], []).append(r["jenjang"])
+        syarat = _isi_relasi_terbatas(
+            c,
+            lomba_ids,
+            "SELECT lomba_id, isi_syarat FROM ("
+            "SELECT lomba_id, isi_syarat, "
+            "ROW_NUMBER() OVER (PARTITION BY lomba_id ORDER BY urutan) AS rn "
+            "FROM syarat_lomba WHERE lomba_id IN ({p_chunk})"
+            ") WHERE rn <= ? ORDER BY lomba_id, rn",
+            "lomba_id",
+            "isi_syarat",
+            batas=MAX_RELASI_PER_ITEM,
+        )
+        poster = _isi_relasi_terbatas(
+            c,
+            lomba_ids,
+            "SELECT lomba_id, nama_file FROM ("
+            "SELECT lomba_id, nama_file, "
+            "ROW_NUMBER() OVER (PARTITION BY lomba_id ORDER BY id) AS rn "
+            "FROM poster_lomba WHERE lomba_id IN ({p_chunk})"
+            ") WHERE rn <= ? ORDER BY lomba_id, rn",
+            "lomba_id",
+            "nama_file",
+            batas=MAX_RELASI_PER_ITEM,
+        )
+        jenjang = _isi_relasi_terbatas(
+            c,
+            lomba_ids,
+            "SELECT lomba_id, jenjang FROM ("
+            "SELECT lomba_id, jenjang, "
+            "ROW_NUMBER() OVER (PARTITION BY lomba_id ORDER BY rowid) AS rn "
+            "FROM lomba_jenjang WHERE lomba_id IN ({p_chunk})"
+            ") WHERE rn <= ? ORDER BY lomba_id, rn",
+            "lomba_id",
+            "jenjang",
+            batas=MAX_RELASI_PER_ITEM,
+        )
 
     return [{
         "id": r["id"], "judul": r["judul"], "penyelenggara": r["penyelenggara"], "kategori": r["kategori"],
@@ -397,7 +442,7 @@ def _dict_postingan(r, sekarang):
 
 def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=0, cursor_dibuat_pada=None, cursor_id=None):
     """
-    Memuat postingan lomba secara terpaginasi (mendukung keyset cursor atau offset terbatas).
+    Memuat postingan lomba secara terpaginasi berbasis keyset cursor tanpa pemindaian OFFSET.
     Batas aman selalu diterapkan agar memori tidak membengkak meski limit=None.
     """
     if (cursor_dibuat_pada is None) != (cursor_id is None):
@@ -408,7 +453,7 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    off = _validasi_offset(offset) if not pakai_cursor else 0
+    _validasi_offset(offset)
     cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
     cwaktu = _validasi_cursor_waktu(cursor_dibuat_pada) if pakai_cursor else None
 
@@ -427,14 +472,8 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
             params.extend([cwaktu, cwaktu, cid])
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
-        sql += " ORDER BY p.dibuat_pada DESC, p.id DESC"
-
-        if not pakai_cursor and off > 0:
-            sql += " LIMIT ? OFFSET ?"
-            params.extend([lim, off])
-        else:
-            sql += " LIMIT ?"
-            params.append(lim)
+        sql += " ORDER BY p.dibuat_pada DESC, p.id DESC LIMIT ?"
+        params.append(lim)
 
         cur = c.execute(sql, params)
         return [_dict_postingan(r, sekarang) for r in cur]
@@ -589,7 +628,7 @@ def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bag
 # ================================================================== NOTIFIKASI
 def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_LIMIT, offset=0, cursor_dibuat_pada=None, cursor_id=None):
     """
-    Memuat notifikasi secara terpaginasi (keyset cursor atau offset terbatas) dengan batas aman.
+    Memuat notifikasi secara terpaginasi berbasis keyset cursor tanpa pemindaian OFFSET.
     """
     if (cursor_dibuat_pada is None) != (cursor_id is None):
         raise DataTidakValid("cursor_dibuat_pada dan cursor_id harus diberikan bersamaan.")
@@ -598,7 +637,7 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    off = _validasi_offset(offset) if not pakai_cursor else 0
+    _validasi_offset(offset)
     cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
     cwaktu = _validasi_cursor_waktu(cursor_dibuat_pada) if pakai_cursor else None
 
@@ -618,14 +657,8 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_
             params.extend([cwaktu, cwaktu, cid])
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
-        sql += " ORDER BY n.dibuat_pada DESC, n.id DESC"
-
-        if not pakai_cursor and off > 0:
-            sql += " LIMIT ? OFFSET ?"
-            params.extend([lim, off])
-        else:
-            sql += " LIMIT ?"
-            params.append(lim)
+        sql += " ORDER BY n.dibuat_pada DESC, n.id DESC LIMIT ?"
+        params.append(lim)
 
         cur = c.execute(sql, params)
 
@@ -678,24 +711,28 @@ def hapus_notifikasi(notif_id, email_pemilik=None):
 
 
 # ================================================================== RIWAYAT
-def muat_riwayat(email, limit=DEFAULT_LIMIT, offset=0):
+def muat_riwayat(email, limit=DEFAULT_LIMIT, offset=0, cursor_dibuka_pada=None, cursor_id=None):
     """
-    id lomba yang pernah dibuka user ini dengan batas aman agar tidak pernah tanpa LIMIT.
+    id lomba yang pernah dibuka user ini secara terpaginasi berbasis keyset cursor + LIMIT.
     """
+    if (cursor_dibuka_pada is None) != (cursor_id is None):
+        raise DataTidakValid("cursor_dibuka_pada dan cursor_id harus diberikan bersamaan.")
+    pakai_cursor = cursor_dibuka_pada is not None and cursor_id is not None
+
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    off = _validasi_offset(offset)
+    _validasi_offset(offset)
+    cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
+    cwaktu = _validasi_cursor_waktu(cursor_dibuka_pada, presisi_ms=True) if pakai_cursor else None
     with db.koneksi() as c:
-        sql = ("SELECT r.lomba_id FROM riwayat r JOIN users u ON u.id = r.user_id WHERE u.email = ? "
-               "ORDER BY r.dibuka_pada DESC, r.id DESC")
+        sql = "SELECT r.lomba_id FROM riwayat r JOIN users u ON u.id = r.user_id WHERE u.email = ?"
         params = [email]
-        if off > 0:
-            sql += " LIMIT ? OFFSET ?"
-            params.extend([lim, off])
-        else:
-            sql += " LIMIT ?"
-            params.append(lim)
+        if pakai_cursor:
+            sql += " AND (r.dibuka_pada < ? OR (r.dibuka_pada = ? AND r.id < ?))"
+            params.extend([cwaktu, cwaktu, cid])
+        sql += " ORDER BY r.dibuka_pada DESC, r.id DESC LIMIT ?"
+        params.append(lim)
 
         cur = c.execute(sql, params)
         return [r["lomba_id"] for r in cur]
