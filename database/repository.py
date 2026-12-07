@@ -11,6 +11,7 @@
 #   * [Bug #052]: Streaming kursor & opsi paginasi pada muat_riwayat().
 #   * [Bug #053, #054]: Perbaikan validasi remark string kosong dengan 'if remark is not None:'.
 import sqlite3
+import unicodedata
 from datetime import date, datetime, timedelta
 
 import enkripsi
@@ -480,10 +481,15 @@ def _petakan_jenis_lomba(kategori):
     return "Lainnya"
 
 
+def _normalisasi_teks(teks):
+    """Normalisasi Unicode NFKC + casefold agar deduplikasi peka huruf non-ASCII."""
+    return unicodedata.normalize("NFKC", str(teks or "")).strip().casefold()
+
+
 def _publikasikan_ke_lomba(c, baris, sekarang):
     """
     Salin postingan yang disetujui ke katalog tabel 'lomba' jika belum ada.
-    [Bug #013, #050, #009]: Cek duplikasi berbasis indeks case-insensitive judul dan penyelenggara (COLLATE NOCASE).
+    Cek duplikasi cepat memakai indeks COLLATE NOCASE, lalu fallback Unicode casefold.
     """
     penyelenggara = baris["penyelenggara"] or "Penyelenggara Terverifikasi"
     sudah_ada = c.execute(
@@ -491,6 +497,13 @@ def _publikasikan_ke_lomba(c, baris, sekarang):
         (baris["judul"], penyelenggara)
     ).fetchone()
     if sudah_ada:
+        return
+    c.create_function("NORM_CF", 1, _normalisasi_teks)
+    sudah_ada_unicode = c.execute(
+        "SELECT id FROM lomba WHERE NORM_CF(judul) = ? AND NORM_CF(penyelenggara) = ? LIMIT 1",
+        (_normalisasi_teks(baris["judul"]), _normalisasi_teks(penyelenggara)),
+    ).fetchone()
+    if sudah_ada_unicode:
         return
 
     tenggat = baris["tenggat_lomba"] or (_sekarang() + timedelta(days=30)).date().isoformat()

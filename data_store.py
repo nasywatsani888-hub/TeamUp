@@ -1,6 +1,6 @@
 # data_store.py — data SEMENTARA di memori (tanpa database)
 # Data hilang saat aplikasi ditutup. Database baru dipakai di pertemuan 9.
-from datetime import date
+from datetime import date, timedelta
 import threading
 import hak_akses
 import keamanan_akun
@@ -107,12 +107,21 @@ KATEGORI_PARTNER = {
 URUTAN_DEFAULT = "Cari Rekan"
 URUTAN_OPSI = ["Nama A-Z", "Nama Z-A"]
 
+def _hitung_sisa_hari(tenggat_iso):
+    """Hitung sisa hari menuju tenggat pendaftaran dari tanggal hari ini."""
+    try:
+        tenggat = date.fromisoformat(str(tenggat_iso)[:10])
+        return max(0, (tenggat - date.today()).days)
+    except (TypeError, ValueError):
+        return 0
+
+
 # Data lomba contoh (nanti diisi dari hasil Unggah Info Lomba yang disetujui admin)
-# sisa_hari = sisa hari sampai tenggat pendaftaran; tanggal tenggat dihitung dari hari ini.
+# tenggat_pendaftaran = tanggal batas pendaftaran; sisa_hari dihitung dinamis dari tanggal hari ini.
 # diunggah_hari_lalu = untuk urutan "Baru diunggah"; dilihat = untuk urutan "Paling populer".
 lomba_list = [
     {"id": 1, "judul": "Code & Create: Robotics", "penyelenggara": "Himanika UNY",
-     "kategori": "Robotics", "sisa_hari": 10, "warna": "#12351F",
+     "kategori": "Robotics", "tenggat_pendaftaran": (date.today() + timedelta(days=10)).isoformat(), "warna": "#12351F",
      "tanggal_pelaksanaan": "14 - 15 November 2026", "anggota_tim": "3-5 Anggota",
      "deskripsi": "Kompetisi robotika tingkat mahasiswa. Peserta merancang dan memprogram robot "
                   "untuk menyelesaikan misi pada arena yang sudah ditentukan panitia.",
@@ -121,7 +130,7 @@ lomba_list = [
                 "Robot dibuat sendiri oleh tim dan dibawa saat final."],
      "link": "https://example.com/robotics-daftar", "diunggah_hari_lalu": 9, "dilihat": 120},
     {"id": 2, "judul": "Lomba UI/UX Nasional", "penyelenggara": "HMIF ITB",
-     "kategori": "UI/UX", "sisa_hari": 2, "warna": "#1B2A5C",
+     "kategori": "UI/UX", "tenggat_pendaftaran": (date.today() + timedelta(days=2)).isoformat(), "warna": "#1B2A5C",
      "tanggal_pelaksanaan": "15 - 16 Oktober 2026", "anggota_tim": "2-4 Anggota",
      "deskripsi": "Kompetisi nasional bidang desain antarmuka untuk pelajar SMA/SMK dan mahasiswa. "
                   "Peserta merancang prototipe aplikasi yang menjawab masalah nyata.",
@@ -132,7 +141,7 @@ lomba_list = [
                 "Karya dikumpulkan dalam rentang waktu yang ditentukan panitia."],
      "link": "https://example.com/uiux-daftar", "diunggah_hari_lalu": 20, "dilihat": 340},
     {"id": 3, "judul": "Lomba Essay Kesehatan", "penyelenggara": "Poltekkes Denpasar",
-     "kategori": "Essay", "sisa_hari": 30, "warna": "#7A3B1D",
+     "kategori": "Essay", "tenggat_pendaftaran": (date.today() + timedelta(days=30)).isoformat(), "warna": "#7A3B1D",
      "tanggal_pelaksanaan": "20 Desember 2026", "anggota_tim": "Individu",
      "deskripsi": "Lomba menulis esai ilmiah populer bertema kesehatan masyarakat.",
      "syarat": ["Peserta merupakan mahasiswa aktif.",
@@ -140,7 +149,7 @@ lomba_list = [
                 "Panjang esai 1.000-1.500 kata."],
      "link": "https://example.com/essay-daftar", "diunggah_hari_lalu": 3, "dilihat": 45},
     {"id": 4, "judul": "Byteon Coding Championship", "penyelenggara": "HMIT ITS",
-     "kategori": "Coding", "sisa_hari": 2, "warna": "#0F3B2E",
+     "kategori": "Coding", "tenggat_pendaftaran": (date.today() + timedelta(days=2)).isoformat(), "warna": "#0F3B2E",
      "tanggal_pelaksanaan": "27 Januari 2027", "anggota_tim": "2-3 Anggota",
      "deskripsi": "Kompetisi pemrograman kompetitif tingkat nasional. Peserta menyelesaikan soal "
                   "algoritma dan struktur data dalam waktu terbatas.",
@@ -149,7 +158,7 @@ lomba_list = [
                 "Peserta wajib membawa laptop sendiri."],
      "link": "https://example.com/byteon-daftar", "diunggah_hari_lalu": 14, "dilihat": 88},
     {"id": 5, "judul": "Hackathon Competition 2026", "penyelenggara": "Dev Community",
-     "kategori": "Hackathon", "sisa_hari": 14, "warna": "#0E4D64",
+     "kategori": "Hackathon", "tenggat_pendaftaran": (date.today() + timedelta(days=14)).isoformat(), "warna": "#0E4D64",
      "tanggal_pelaksanaan": "28 - 29 November 2026", "anggota_tim": "2-4 Anggota",
      "deskripsi": "Kompetisi membangun solusi digital untuk masalah kampus dalam waktu 24 jam. "
                   "Terbuka untuk seluruh mahasiswa, tim maksimal 4 orang.",
@@ -171,6 +180,7 @@ _ATRIBUT_FILTER = {
 }
 for _lomba in lomba_list:
     _lomba.update(_ATRIBUT_FILTER.get(_lomba["id"], {}))
+    _lomba["sisa_hari"] = _hitung_sisa_hari(_lomba.get("tenggat_pendaftaran"))
 
 # Gambar poster tiap lomba: taruh file-nya di folder assets/poster/. Yang ditulis di sini adalah
 # NAMA FILE TANPA EKSTENSI (boleh png / jpg / jpeg / webp). Satu lomba boleh punya beberapa nama

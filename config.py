@@ -4,8 +4,8 @@ import os
 APP_NAME = "TeamUp"
 WINDOW_WIDTH = 1320
 WINDOW_HEIGHT = 720
-# Lebar minimum: di bawah ini isi dashboard tidak muat (tanpa scroll kanan-kiri)
-WINDOW_MIN_WIDTH = 1000
+# Lebar minimum aman untuk layar kecil (halaman konten memiliki scroll area)
+WINDOW_MIN_WIDTH = 640
 WINDOW_MIN_HEIGHT = 600
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
