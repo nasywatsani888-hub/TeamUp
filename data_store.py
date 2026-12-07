@@ -296,6 +296,8 @@ _store_lock = threading.Lock()
 _users_by_email = {}
 _users_by_username = {}
 _lomba_by_id = {}
+_partner_kategori_cache = {}
+_history_cache_email = None
 _snapshot = {
     "users": users,
     "users_by_email": _users_by_email,
@@ -341,8 +343,34 @@ def inisialisasi_data_store():
         l = repository.muat_lomba()
         p = repository.muat_postingan()
         n = repository.muat_notifikasi()
-        new_email_index = {user["email"].strip().lower(): user for user in u if user.get("email")}
-        new_username_index = {user["username"].strip().lower(): user for user in u if user.get("username")}
+        new_email_index = {}
+        for user in u:
+            raw_email = user.get("email")
+            if not raw_email:
+                continue
+            email_key = raw_email.strip().lower()
+            if email_key in new_email_index:
+                penanganan_error.laporkan(
+                    ValueError(f"Duplikat email terdeteksi saat memuat data_store: '{raw_email}'"),
+                    "inisialisasi_data_store",
+                )
+                continue
+            new_email_index[email_key] = user
+
+        new_username_index = {}
+        for user in u:
+            raw_uname = user.get("username")
+            if not raw_uname:
+                continue
+            uname_key = raw_uname.strip().lower()
+            if uname_key in new_username_index:
+                penanganan_error.laporkan(
+                    ValueError(f"Duplikat username terdeteksi saat memuat data_store: '{raw_uname}'"),
+                    "inisialisasi_data_store",
+                )
+                continue
+            new_username_index[uname_key] = user
+
         new_lomba_index = {item["id"]: item for item in l if "id" in item}
         new_snapshot = {
             "users": u,
@@ -361,6 +389,7 @@ def inisialisasi_data_store():
             _lomba_by_id = new_lomba_index
             postingan_list = p
             notifikasi_list = n
+            _partner_kategori_cache.clear()
             _snapshot = new_snapshot
         return True
     except Exception as _e:
@@ -470,8 +499,15 @@ def simpan_profil(user=None):
     global current_user, users
     user = user or current_user
     if user and user.get("email"):
-        repository.perbarui_user(user["email"], user)   # gagal -> error naik ke UI (dulu hanya di-print)
         email_key = user["email"].strip().lower()
+        new_username_calon = (user.get("username") or "").strip().lower()
+        if new_username_calon:
+            with _store_lock:
+                pemilik_lama = _users_by_username.get(new_username_calon)
+                if pemilik_lama is not None and (pemilik_lama.get("email") or "").strip().lower() != email_key:
+                    raise repository.DataTidakValid(f"Username '{user.get('username')}' sudah digunakan pengguna lain.")
+
+        repository.perbarui_user(user["email"], user)   # gagal -> error naik ke UI (dulu hanya di-print)
         with _store_lock:
             for i, u in enumerate(users):
                 if u["email"].strip().lower() == email_key:
@@ -487,6 +523,7 @@ def simpan_profil(user=None):
                         current_user = users[i]
                     _users_by_email[email_key] = users[i]
                     break
+            _partner_kategori_cache.clear()
 
 
 def minta_otp(email):
@@ -540,6 +577,17 @@ def is_biodata_complete(user):
             and user["universitas"] != "" and user["domisili"] != "")
 
 
+def _tulis_lomba_dilihat_async(lomba_id):
+    """Menulis counter dilihat ke database di background thread agar UI tetap responsif."""
+    def _pekerja():
+        try:
+            repository.tambah_lomba_dilihat(lomba_id)
+        except Exception as e:
+            penanganan_error.laporkan(e, "tambah_lomba_dilihat")
+
+    threading.Thread(target=_pekerja, daemon=True).start()
+
+
 def get_lomba(lomba_id):
     snap = _snapshot
     lomba = snap["lomba_by_id"].get(lomba_id)
@@ -549,11 +597,9 @@ def get_lomba(lomba_id):
                 lomba = item
                 break
     if lomba is not None:
-        try:
-            repository.tambah_lomba_dilihat(lomba_id)
+        with _store_lock:
             lomba["dilihat"] = lomba.get("dilihat", 0) + 1
-        except Exception as e:
-            penanganan_error.laporkan(e, "tambah_lomba_dilihat")
+        _tulis_lomba_dilihat_async(lomba_id)
         return lomba
     return None
 
@@ -628,23 +674,31 @@ KATEGORI_LOMBA_KEAHLIAN = {
 
 
 def cari_partner_sesuai_keahlian(kategori_lomba, count=3):
-    """Cocokkan kategori lomba dengan keahlian user lain (real-time, dipanggil
-    setiap Detail Lomba dibuka -> lihat Bagian 6.3 dokumentasi alur)."""
+    """Cocokkan kategori lomba dengan keahlian user lain dengan cache per kategori."""
     if count <= 0:
         return []
     kata_kunci = [k.lower() for k in KATEGORI_LOMBA_KEAHLIAN.get(kategori_lomba, [])]
     if not kata_kunci:
         return []
+
+    with _store_lock:
+        kandidat = _partner_kategori_cache.get(kategori_lomba)
+        if kandidat is None:
+            kandidat = []
+            for user in users:
+                if not is_biodata_complete(user) or len(user.get("keahlian", [])) == 0:
+                    continue
+                skills_lower = [k.lower() for k in user["keahlian"]]
+                if any(kata in sk for sk in skills_lower for kata in kata_kunci):
+                    kandidat.append(user)
+            _partner_kategori_cache[kategori_lomba] = kandidat
+
+    email_aktif = (current_user.get("email") or "").strip().lower() if current_user else None
     hasil = []
-    for user in users:
-        if current_user is not None and user["email"] == current_user["email"]:
+    for user in kandidat:
+        if email_aktif is not None and (user.get("email") or "").strip().lower() == email_aktif:
             continue
-        if not is_biodata_complete(user) or len(user["keahlian"]) == 0:
-            continue
-        skills_lower = [k.lower() for k in user["keahlian"]]
-        cocok = any(kata in sk for sk in skills_lower for kata in kata_kunci)
-        if cocok:
-            hasil.append(user)
+        hasil.append(user)
         if len(hasil) >= count:
             break
     return hasil
@@ -812,23 +866,26 @@ def tandai_dibaca(notif_id):
 
 
 def get_history():
-    """Lomba yang pernah dibuka user, yang terbaru di atas."""
-    global history
-    if current_user and current_user.get("email"):
+    """Lomba yang pernah dibuka user, yang terbaru di atas (dengan cache sesi)."""
+    global history, _history_cache_email
+    email_aktif = (current_user.get("email") or "").strip().lower() if current_user else None
+    if email_aktif and _history_cache_email != email_aktif:
         try:
             db_history = repository.muat_riwayat(current_user["email"])
             if db_history is not None:
                 history = list(db_history)
+                _history_cache_email = email_aktif
         except Exception as e:
             penanganan_error.laporkan(e, "get_history")
-    indeks = {}
-    for lomba in lomba_list:
-        indeks.setdefault(lomba["id"], lomba)
-    return [indeks.get(lomba_id) for lomba_id in history if lomba_id in indeks]
+    indeks = _snapshot["lomba_by_id"]
+    if not indeks and lomba_list:
+        indeks = {lomba["id"]: lomba for lomba in lomba_list if "id" in lomba}
+    return [indeks[lomba_id] for lomba_id in history if lomba_id in indeks]
 
 
 def reset_sesi_user():
     """Bersihkan riwayat dan status sesi user in-memory saat logout."""
-    global current_user, history
+    global current_user, history, _history_cache_email
     current_user = None
+    _history_cache_email = None
     history.clear()

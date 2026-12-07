@@ -9,6 +9,7 @@
 #   * [Bug #043, #044]: query_all mengiterasi kursor secara langsung tanpa intermediate list fetchall().
 #   * [Self-Healing & Anti-Corrupt]: Penanganan otomatis integritas database (PRAGMA quick_check)
 #     untuk memulihkan database rusak/0-byte/stuck WAL lock ke .corrupt.bak secara aman tanpa crash.
+import itertools
 import os
 import shutil
 import sqlite3
@@ -19,6 +20,9 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.environ.get("TEAMUP_DB") or os.path.join(BASE_DIR, "teamup.db")
 SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema.sql")
 SKEMA_VERSI = 3   # v3: penambahan kolom remark audit & indeks performa
+DEFAULT_QUERY_LIMIT = 500
+MAX_QUERY_LIMIT = 2000
+_jalur_terverifikasi = set()
 
 
 def gunakan_database(path):
@@ -114,15 +118,23 @@ def init_db():
                         pass
 
     terkorupsi = False
+    if not os.path.exists(DB_PATH):
+        _jalur_terverifikasi.discard(DB_PATH)
     try:
         with koneksi() as conn:
-            if periksa_integritas(conn) == "corrupt":
-                terkorupsi = True
-            else:
-                versi = conn.execute("PRAGMA user_version;").fetchone()[0]
-                ada_tabel = _jumlah_tabel(conn)
-                if ada_tabel and versi == SKEMA_VERSI:
+            versi = conn.execute("PRAGMA user_version;").fetchone()[0]
+            ada_tabel = _jumlah_tabel(conn)
+            if ada_tabel and versi == SKEMA_VERSI:
+                if DB_PATH in _jalur_terverifikasi:
                     return "terbaru"
+                if periksa_integritas(conn) == "corrupt":
+                    terkorupsi = True
+                else:
+                    _jalur_terverifikasi.add(DB_PATH)
+                    return "terbaru"
+            elif ada_tabel:
+                if periksa_integritas(conn) == "corrupt":
+                    terkorupsi = True
     except sqlite3.DatabaseError as exc:
         pesan = str(exc).lower()
         if any(kata in pesan for kata in ("malformed", "corrupt", "not a database")):
@@ -134,27 +146,26 @@ def init_db():
         raise
 
     if terkorupsi:
+        _jalur_terverifikasi.discard(DB_PATH)
         # Pemulihan otomatis jika file database BENAR-BENAR korup
         if os.path.exists(DB_PATH):
             corrupt_bak = f"{DB_PATH}.corrupt_{int(time.time())}.bak"
-            # [Bug #004]: Cadangkan file database utama beserta berkas sidecar WAL dan SHM jika ada
+            # [Bug #004]: Cadangkan semua berkas; hentikan pemulihan jika ada backup yang gagal
             for akhiran in ("", "-wal", "-shm"):
                 berkas = DB_PATH + akhiran
                 if os.path.exists(berkas):
                     try:
                         shutil.copy2(berkas, f"{corrupt_bak}{akhiran}")
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        raise RuntimeError(f"Gagal mencadangkan berkas database korup '{berkas}': {exc}") from exc
             for akhiran in ("", "-wal", "-shm"):
                 berkas = DB_PATH + akhiran
                 if os.path.exists(berkas):
-                    try:
-                        os.remove(berkas)
-                    except OSError:
-                        pass
+                    os.remove(berkas)
         with koneksi() as conn:
             conn.executescript(schema_sql)
             conn.execute(f"PRAGMA user_version = {SKEMA_VERSI};")
+        _jalur_terverifikasi.add(DB_PATH)
         return "dibuat"
 
     # [Bug #009]: Cegah downgrade diam-diam jika versi database lebih tinggi dari aplikasi
@@ -195,25 +206,31 @@ def init_db():
     return hasil
 
 
-def query_all(sql, params=(), limit=None):
+def query_all(sql, params=(), limit=DEFAULT_QUERY_LIMIT):
     """
-    Jalankan SELECT dan kembalikan semua baris sebagai list of dict.
-    [Bug #043, #044, #009]: Mengiterasi kursor secara langsung tanpa intermediate list fetchall()
-    dan mendukung batasan baris jika ditentukan.
+    Jalankan SELECT dan kembalikan baris sebagai list of dict dengan batas aman.
+    Gunakan query_iter() bila perlu memproses dataset besar secara bertahap.
     """
+    lim = DEFAULT_QUERY_LIMIT if limit is None else int(limit)
+    if lim <= 0:
+        return []
+    lim = min(lim, MAX_QUERY_LIMIT)
     with koneksi() as conn:
         cursor = conn.execute(sql, params)
-        if limit is not None:
-            lim = int(limit)
-            if lim <= 0:
-                return []
-            hasil = []
-            for idx, row in enumerate(cursor):
-                if idx >= lim:
-                    break
-                hasil.append(dict(row))
-            return hasil
-        return [dict(row) for row in cursor]
+        return [dict(row) for row in itertools.islice(cursor, lim)]
+
+
+def query_iter(sql, params=(), batch_size=200):
+    """Jalankan SELECT dan hasilkan baris satu per satu dalam batch terbatas."""
+    ukuran = max(1, int(batch_size or 200))
+    with koneksi() as conn:
+        cursor = conn.execute(sql, params)
+        while True:
+            batch = cursor.fetchmany(ukuran)
+            if not batch:
+                break
+            for row in batch:
+                yield dict(row)
 
 
 def query_one(sql, params=()):
@@ -224,6 +241,11 @@ def query_one(sql, params=()):
 
 
 def execute_commit(sql, params=()):
-    """Jalankan INSERT / UPDATE / DELETE lalu simpan (commit). Mengembalikan lastrowid."""
+    """Jalankan INSERT / UPDATE / DELETE lalu simpan (commit).
+    Mengembalikan lastrowid untuk INSERT, dan rowcount untuk UPDATE/DELETE."""
     with koneksi() as conn:
-        return conn.execute(sql, params).lastrowid
+        cursor = conn.execute(sql, params)
+        perintah = sql.lstrip().split(None, 1)[0].upper() if sql and sql.strip() else ""
+        if perintah == "INSERT":
+            return cursor.lastrowid
+        return cursor.rowcount

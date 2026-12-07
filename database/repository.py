@@ -32,7 +32,16 @@ class HakAksesDitolak(AturanBisnis):
 
 FORMAT_WAKTU = "%Y-%m-%d %H:%M:%S"
 DEFAULT_LIMIT = 500
+MAX_LIMIT = DEFAULT_LIMIT * 4
 KOLOM_PROFIL = ("nama", "username", "prodi", "universitas", "domisili", "bio", "instagram", "foto")
+
+
+def _batas_halaman(limit):
+    """Kembalikan batas jumlah baris yang aman (tidak pernah tanpa LIMIT)."""
+    lim = DEFAULT_LIMIT if limit is None else int(limit)
+    if lim <= 0:
+        return 0
+    return min(lim, MAX_LIMIT)
 KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen")
 
 
@@ -94,21 +103,28 @@ def _bungkus(fungsi):
 
 
 # ================================================================== USERS
-def muat_users(limit=DEFAULT_LIMIT, offset=0):
+def muat_users(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
     """
-    [Bug #010, #045, #006]: Mendukung paginasi SQL dan batas aman default untuk membatasi memori.
-    Relasi keahlian & pengalaman dimuat terarah hanya untuk user_id yang diambil.
+    Memuat pengguna secara terpaginasi (mendukung keyset cursor_id atau offset terbatas)
+    dengan batas aman agar tidak pernah memuat seluruh tabel tanpa LIMIT.
     """
+    lim = _batas_halaman(limit)
+    if lim <= 0:
+        return []
     with db.koneksi() as c:
-        sql = "SELECT * FROM users ORDER BY id"
+        sql = "SELECT * FROM users"
         params = []
-        if limit is not None:
-            lim = int(limit)
-            off = max(0, int(offset or 0))
-            if lim <= 0:
-                return []
+        if cursor_id is not None:
+            sql += " WHERE id > ?"
+            params.append(int(cursor_id))
+        sql += " ORDER BY id"
+        off = max(0, int(offset or 0))
+        if cursor_id is None and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
+        else:
+            sql += " LIMIT ?"
+            params.append(lim)
 
         cur = c.execute(sql, params)
         baris = list(cur)
@@ -232,21 +248,28 @@ def hapus_user(email):
 
 
 # ================================================================== LOMBA
-def muat_lomba(limit=DEFAULT_LIMIT, offset=0):
+def muat_lomba(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
     """
-    [Bug #047, #007]: Iterasi kursor langsung dan batas aman default untuk menghemat memori.
+    Memuat lomba secara terpaginasi dengan batas aman agar tidak memuat tanpa LIMIT.
     """
+    lim = _batas_halaman(limit)
+    if lim <= 0:
+        return []
     sekarang = _sekarang()
     with db.koneksi() as c:
-        sql = "SELECT * FROM lomba ORDER BY id"
+        sql = "SELECT * FROM lomba"
         params = []
-        if limit is not None:
-            lim = int(limit)
-            off = max(0, int(offset or 0))
-            if lim <= 0:
-                return []
+        if cursor_id is not None:
+            sql += " WHERE id > ?"
+            params.append(int(cursor_id))
+        sql += " ORDER BY id"
+        off = max(0, int(offset or 0))
+        if cursor_id is None and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
+        else:
+            sql += " LIMIT ?"
+            params.append(lim)
 
         cur = c.execute(sql, params)
         baris = list(cur)
@@ -342,11 +365,14 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
     Memuat postingan lomba secara terpaginasi (mendukung keyset cursor atau offset terbatas).
     Batas aman selalu diterapkan agar memori tidak membengkak meski limit=None.
     """
+    if (cursor_dibuat_pada is None) != (cursor_id is None):
+        raise DataTidakValid("cursor_dibuat_pada dan cursor_id harus diberikan bersamaan.")
+    pakai_cursor = cursor_dibuat_pada is not None and cursor_id is not None
+
     sekarang = _sekarang()
-    lim = DEFAULT_LIMIT if limit is None else int(limit)
+    lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    lim = min(lim, DEFAULT_LIMIT * 4)
 
     with db.koneksi() as c:
         sql = "SELECT p.*, u.email AS pemilik FROM postingan p JOIN users u ON u.id = p.user_id"
@@ -358,7 +384,7 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
         if status:
             kondisi.append("p.status = ?")
             params.append(status)
-        if cursor_dibuat_pada is not None and cursor_id is not None:
+        if pakai_cursor:
             kondisi.append("(p.dibuat_pada < ? OR (p.dibuat_pada = ? AND p.id < ?))")
             params.extend([cursor_dibuat_pada, cursor_dibuat_pada, int(cursor_id)])
         if kondisi:
@@ -366,7 +392,7 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
         sql += " ORDER BY p.dibuat_pada DESC, p.id DESC"
 
         off = max(0, int(offset or 0))
-        if cursor_dibuat_pada is None and off > 0:
+        if not pakai_cursor and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
         else:
@@ -510,10 +536,18 @@ def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bag
 
 
 # ================================================================== NOTIFIKASI
-def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_LIMIT, offset=0):
+def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_LIMIT, offset=0, cursor_dibuat_pada=None, cursor_id=None):
     """
-    [Bug #014, #051, #010]: Paginasi SQL dan batasan memori default untuk notifikasi pengguna.
+    Memuat notifikasi secara terpaginasi (keyset cursor atau offset terbatas) dengan batas aman.
     """
+    if (cursor_dibuat_pada is None) != (cursor_id is None):
+        raise DataTidakValid("cursor_dibuat_pada dan cursor_id harus diberikan bersamaan.")
+    pakai_cursor = cursor_dibuat_pada is not None and cursor_id is not None
+
+    lim = _batas_halaman(limit)
+    if lim <= 0:
+        return []
+
     sekarang = _sekarang()
     with db.koneksi() as c:
         sql = ("SELECT n.*, u.email AS pemilik, s.nama AS nama_pengirim, s.email AS email_pengirim "
@@ -525,16 +559,20 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_
             params.append(email_pemilik)
         if hanya_belum_dibaca:
             kondisi.append("n.dibaca = 0")
+        if pakai_cursor:
+            kondisi.append("(n.dibuat_pada < ? OR (n.dibuat_pada = ? AND n.id < ?))")
+            params.extend([cursor_dibuat_pada, cursor_dibuat_pada, int(cursor_id)])
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY n.dibuat_pada DESC, n.id DESC"
-        if limit is not None:
-            lim = int(limit)
-            off = max(0, int(offset or 0))
-            if lim <= 0:
-                return []
+
+        off = max(0, int(offset or 0))
+        if not pakai_cursor and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
+        else:
+            sql += " LIMIT ?"
+            params.append(lim)
 
         cur = c.execute(sql, params)
 
@@ -589,19 +627,22 @@ def hapus_notifikasi(notif_id, email_pemilik=None):
 # ================================================================== RIWAYAT
 def muat_riwayat(email, limit=DEFAULT_LIMIT, offset=0):
     """
-    [Bug #052]: id lomba yang pernah dibuka user ini, diiterasi langsung tanpa intermediate fetchall.
+    id lomba yang pernah dibuka user ini dengan batas aman agar tidak pernah tanpa LIMIT.
     """
+    lim = _batas_halaman(limit)
+    if lim <= 0:
+        return []
     with db.koneksi() as c:
         sql = ("SELECT r.lomba_id FROM riwayat r JOIN users u ON u.id = r.user_id WHERE u.email = ? "
                "ORDER BY r.dibuka_pada DESC, r.id DESC")
         params = [email]
-        if limit is not None:
-            lim = int(limit)
-            off = max(0, int(offset or 0))
-            if lim <= 0:
-                return []
+        off = max(0, int(offset or 0))
+        if off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
+        else:
+            sql += " LIMIT ?"
+            params.append(lim)
 
         cur = c.execute(sql, params)
         return [r["lomba_id"] for r in cur]
