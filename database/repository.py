@@ -66,9 +66,11 @@ def _validasi_cursor_id(cursor_id):
 
 
 def _validasi_cursor_waktu(cursor_waktu):
-    """Validasi dan normalisasi cursor timestamp ke format kanonik FORMAT_WAKTU."""
+    """Validasi dan normalisasi cursor timestamp ke waktu lokal kanonik FORMAT_WAKTU."""
     try:
         dt = datetime.fromisoformat(str(cursor_waktu).strip())
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
         return dt.strftime(FORMAT_WAKTU)
     except (TypeError, ValueError) as exc:
         raise DataTidakValid(f"Format cursor_dibuat_pada tidak valid: {cursor_waktu}") from exc

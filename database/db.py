@@ -100,8 +100,53 @@ def _kolom_tabel(conn, nama_tabel):
     return {row["name"] for row in conn.execute(f"PRAGMA table_info({nama_tabel});")}
 
 
+def _pecah_perintah_sql(skrip):
+    """Pecah skrip SQL menjadi daftar statement terpisah tanpa memakai executescript (menjaga atomisitas transaksi)."""
+    s = skrip or ""
+    n = len(s)
+    i = 0
+    mulai = 0
+    hasil = []
+    while i < n:
+        ch = s[i]
+        if ch == "-" and i + 1 < n and s[i + 1] == "-":
+            baris_baru = s.find("\n", i + 2)
+            i = n if baris_baru == -1 else baris_baru + 1
+            continue
+        if ch == "/" and i + 1 < n and s[i + 1] == "*":
+            tutup = s.find("*/", i + 2)
+            i = n if tutup == -1 else tutup + 2
+            continue
+        if ch in ("'", '"', "`"):
+            i = _lewati_literal_atau_identifier(s, i, ch)
+            continue
+        if ch == "[":
+            tutup = s.find("]", i + 1)
+            i = n if tutup == -1 else tutup + 1
+            continue
+        if ch == ";":
+            potongan = s[mulai:i].strip()
+            if potongan:
+                hasil.append(potongan)
+            i += 1
+            mulai = i
+            continue
+        i += 1
+    sisa = s[mulai:].strip()
+    if sisa:
+        hasil.append(sisa)
+    return hasil
+
+
+def _jalankan_skema_transaksional(conn, schema_sql):
+    """Jalankan semua statement skema dan perbarui user_version dalam satu transaksi atomik."""
+    for stmt in _pecah_perintah_sql(schema_sql):
+        conn.execute(stmt)
+    conn.execute(f"PRAGMA user_version = {SKEMA_VERSI};")
+
+
 def _migrasikan_skema_in_place(conn, schema_sql):
-    """Migrasikan database versi lama ke SKEMA_VERSI tanpa menghapus data pengguna yang sudah ada."""
+    """Migrasikan database versi lama ke SKEMA_VERSI dalam satu transaksi atomik dan batch terbatas."""
     tabel_ada = {
         row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
@@ -117,25 +162,31 @@ def _migrasikan_skema_in_place(conn, schema_sql):
             conn.execute("ALTER TABLE lomba ADD COLUMN judul_norm TEXT NOT NULL DEFAULT '';")
         if "penyelenggara_norm" not in kol_lomba:
             conn.execute("ALTER TABLE lomba ADD COLUMN penyelenggara_norm TEXT NOT NULL DEFAULT '';")
-        baris_kosong = list(conn.execute(
-            "SELECT id, judul, penyelenggara FROM lomba WHERE judul_norm = '' OR penyelenggara_norm = ''"
-        ))
-        if baris_kosong:
+        last_id = 0
+        while True:
+            batch = conn.execute(
+                "SELECT id, judul, penyelenggara FROM lomba "
+                "WHERE id > ? AND (judul_norm = '' OR penyelenggara_norm = '') "
+                "ORDER BY id LIMIT 200",
+                (last_id,),
+            ).fetchall()
+            if not batch:
+                break
+            last_id = batch[-1]["id"]
             pembaruan = [
                 (
                     unicodedata.normalize("NFKC", str(r["judul"] or "")).strip().casefold(),
                     unicodedata.normalize("NFKC", str(r["penyelenggara"] or "")).strip().casefold(),
                     r["id"],
                 )
-                for r in baris_kosong
+                for r in batch
             ]
             conn.executemany(
                 "UPDATE lomba SET judul_norm = ?, penyelenggara_norm = ? WHERE id = ?",
                 pembaruan,
             )
 
-    conn.executescript(schema_sql)
-    conn.execute(f"PRAGMA user_version = {SKEMA_VERSI};")
+    _jalankan_skema_transaksional(conn, schema_sql)
 
 
 def init_db():
@@ -217,8 +268,7 @@ def init_db():
                 if os.path.exists(berkas):
                     os.remove(berkas)
         with koneksi() as conn:
-            conn.executescript(schema_sql)
-            conn.execute(f"PRAGMA user_version = {SKEMA_VERSI};")
+            _jalankan_skema_transaksional(conn, schema_sql)
         _jalur_terverifikasi[abs_db] = _sidik_jari_db(DB_PATH)
         return "dibuat"
 
@@ -248,8 +298,7 @@ def init_db():
         return "dimigrasi"
 
     with koneksi() as conn:
-        conn.executescript(schema_sql)
-        conn.execute(f"PRAGMA user_version = {SKEMA_VERSI};")
+        _jalankan_skema_transaksional(conn, schema_sql)
     _jalur_terverifikasi[abs_db] = _sidik_jari_db(DB_PATH)
     return hasil
 
@@ -433,8 +482,8 @@ def _jenis_perintah_sql(sql):
 
 
 def execute_commit(sql, params=(), kembalikan="auto"):
-    """Jalankan INSERT / UPDATE / DELETE lalu simpan (commit).
-    Mengembalikan lastrowid untuk INSERT dan rowcount untuk UPDATE/DELETE,
+    """Jalankan INSERT / REPLACE / UPDATE / DELETE lalu simpan (commit).
+    Mengembalikan lastrowid untuk INSERT/REPLACE dan rowcount untuk UPDATE/DELETE,
     atau sesuai argumen eksplisit `kembalikan` ('auto', 'lastrowid', 'rowcount')."""
     with koneksi() as conn:
         cursor = conn.execute(sql, params)
@@ -442,6 +491,6 @@ def execute_commit(sql, params=(), kembalikan="auto"):
             return cursor.lastrowid
         if kembalikan == "rowcount":
             return cursor.rowcount
-        if _jenis_perintah_sql(sql) == "INSERT":
+        if _jenis_perintah_sql(sql) in ("INSERT", "REPLACE"):
             return cursor.lastrowid
         return cursor.rowcount

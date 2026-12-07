@@ -43,10 +43,11 @@ def siapkan_penyimpanan():
     """Pertemuan 11 — dijalankan SEKALI saat aplikasi mulai, sebelum jendela dibuat:
       1. buat folder data aplikasi (unggahan, cache, konfigurasi),
       2. buang cache disk yang basi / kebesaran,
-      3. enkripsi kontak lama yang masih teks biasa (migrasi sekali jalan, aman diulang),
+      3. inisialisasi data_store & enkripsi kontak lama yang masih teks biasa,
       4. pulihkan email yang diingat (checkbox "Ingatkan saya") dari pengaturan.json."""
     file_storage.siapkan_folder()
     disk_cache.bersihkan()
+    data_store.inisialisasi_data_store()
     repository.amankan_kontak_lama()
     if settings_store.ambil("ingat_email"):
         data_store.remembered_email = settings_store.ambil("email_terakhir")
@@ -162,7 +163,7 @@ class MainWindow(QMainWindow):
 
     def handle_logout(self):
         # Konfirmasi "Yakin mau keluar?" sudah dijawab di DashboardPage; di sini tinggal keluar
-        data_store.current_user = None
+        data_store.reset_sesi_user()
         # Pembersihan manual: lepas cache gambar milik user lama, lalu paksa garbage collector
         # menyapu objek yang sudah tidak terpakai (aman dilakukan di sini karena user sedang menunggu splash).
         helpers.clear_image_cache()

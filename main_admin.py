@@ -52,6 +52,7 @@ def siapkan_penyimpanan():
     """Pertemuan 11 — persiapan penyimpanan lokal, cache, migrasi, dan konfigurasi."""
     file_storage.siapkan_folder()
     disk_cache.bersihkan()
+    data_store.inisialisasi_data_store()
     repository.amankan_kontak_lama()
     if settings_store.ambil("ingat_email"):
         data_store.remembered_email = settings_store.ambil("email_terakhir")
@@ -175,7 +176,7 @@ class AdminMainWindow(QMainWindow):
             parent=self
         )
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            data_store.current_user = None
+            data_store.reset_sesi_user()
             helpers.clear_image_cache()
             gc.collect()
             self.show_page(self.splash_page)

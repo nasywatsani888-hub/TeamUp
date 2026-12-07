@@ -1,9 +1,8 @@
 # data_store.py — data SEMENTARA di memori (tanpa database)
 # Data hilang saat aplikasi ditutup. Database baru dipakai di pertemuan 9.
 import atexit
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import threading
-from types import MappingProxyType
 import hak_akses
 import keamanan_akun
 import penanganan_error
@@ -111,11 +110,19 @@ URUTAN_OPSI = ["Nama A-Z", "Nama Z-A"]
 
 def _hitung_sisa_hari(tenggat_iso):
     """Hitung sisa hari menuju tenggat pendaftaran dari tanggal hari ini."""
-    try:
-        tenggat = date.fromisoformat(str(tenggat_iso)[:10])
-        return max(0, (tenggat - date.today()).days)
-    except (TypeError, ValueError):
+    if isinstance(tenggat_iso, date) and not isinstance(tenggat_iso, datetime):
+        return max(0, (tenggat_iso - date.today()).days)
+    if not isinstance(tenggat_iso, str):
         return 0
+    teks = tenggat_iso.strip()
+    try:
+        tenggat = date.fromisoformat(teks)
+    except ValueError:
+        try:
+            tenggat = datetime.fromisoformat(teks).date()
+        except ValueError:
+            return 0
+    return max(0, (tenggat - date.today()).days)
 
 
 # Data lomba contoh (nanti diisi dari hasil Unggah Info Lomba yang disetujui admin)
@@ -304,84 +311,74 @@ reset_email = ""         # email yang sedang reset password
 otp_code = ""            # (tidak dipakai lagi) kode OTP TIDAK disimpan di memori; hanya hash-nya di keamanan_akun
 
 # ---------- Jembatan ke SQLite & Indeks O(1) (Pertemuan 10) ----------
+PRELOAD_LIMIT = 100
 _store_lock = threading.Lock()
+_init_lock = threading.Lock()
+_seeded_paths = set()
 _users_by_email = {}
 _users_by_username = {}
 _lomba_by_id = {}
 _partner_kategori_cache = {}
 _partner_cache_versi = 0
 _history_cache_email = None
-_snapshot = {
-    "users": users,
-    "users_by_email": _users_by_email,
-    "users_by_username": _users_by_username,
-    "lomba_list": lomba_list,
-    "lomba_by_id": _lomba_by_id,
-    "postingan_list": postingan_list,
-    "notifikasi_list": notifikasi_list,
-}
-_snapshot_readonly = MappingProxyType({})
 
 
-def _publikasikan_snapshot_terkunci():
-    """Bangun snapshot internal dan tampilan read-only secara atomik (wajib di bawah _store_lock)."""
-    global _snapshot, _snapshot_readonly
-    _snapshot = {
-        "users": users,
-        "users_by_email": _users_by_email,
-        "users_by_username": _users_by_username,
-        "lomba_list": lomba_list,
-        "lomba_by_id": _lomba_by_id,
-        "postingan_list": postingan_list,
-        "notifikasi_list": notifikasi_list,
-    }
-    _snapshot_readonly = MappingProxyType({
-        "users": tuple(users),
-        "users_by_email": MappingProxyType(dict(_users_by_email)),
-        "users_by_username": MappingProxyType(dict(_users_by_username)),
-        "lomba_list": tuple(lomba_list),
-        "lomba_by_id": MappingProxyType(dict(_lomba_by_id)),
-        "postingan_list": tuple(postingan_list),
-        "notifikasi_list": tuple(notifikasi_list),
-    })
-
-
-def ambil_snapshot():
-    """Mengembalikan tampilan snapshot atomik read-only dari seluruh koleksi data_store."""
-    return _snapshot_readonly
+def _pastikan_db_terseed():
+    """Pastikan file database aktif sudah di-seed saat fungsi DB dipanggil (tanpa DB I/O waktu import)."""
+    jalur = db.DB_PATH
+    if jalur in _seeded_paths:
+        return
+    with _init_lock:
+        if jalur in _seeded_paths:
+            return
+        from database.seeder import seed_database
+        seed_database()
+        _seeded_paths.add(jalur)
 
 
 def _bangun_peta_user(daftar_users, sumber="data_store"):
-    """Bangun peta email & username sambil mendeteksi serta melaporkan konflik duplikat."""
+    """Bangun peta email & username sambil memvalidasi tipe string dan melaporkan duplikat."""
     email_index = {}
     username_index = {}
     for user in daftar_users:
         raw_email = user.get("email")
-        if raw_email:
-            email_key = raw_email.strip().lower()
-            if email_key in email_index:
+        if raw_email is not None and raw_email != "":
+            if not isinstance(raw_email, str):
                 penanganan_error.laporkan(
-                    ValueError(f"Duplikat email terdeteksi saat memuat data_store: '{raw_email}'"),
+                    TypeError(f"Email tidak bertipe string di data_store: {type(raw_email).__name__}"),
                     sumber,
                 )
             else:
-                email_index[email_key] = user
+                email_key = raw_email.strip().lower()
+                if email_key in email_index:
+                    penanganan_error.laporkan(
+                        ValueError(f"Duplikat email terdeteksi saat memuat data_store: '{raw_email}'"),
+                        sumber,
+                    )
+                elif email_key:
+                    email_index[email_key] = user
 
         raw_uname = user.get("username")
-        if raw_uname:
-            uname_key = raw_uname.strip().lower()
-            if uname_key in username_index:
+        if raw_uname is not None and raw_uname != "":
+            if not isinstance(raw_uname, str):
                 penanganan_error.laporkan(
-                    ValueError(f"Duplikat username terdeteksi saat memuat data_store: '{raw_uname}'"),
+                    TypeError(f"Username tidak bertipe string di data_store: {type(raw_uname).__name__}"),
                     sumber,
                 )
             else:
-                username_index[uname_key] = user
+                uname_key = raw_uname.strip().lower()
+                if uname_key in username_index:
+                    penanganan_error.laporkan(
+                        ValueError(f"Duplikat username terdeteksi saat memuat data_store: '{raw_uname}'"),
+                        sumber,
+                    )
+                elif uname_key:
+                    username_index[uname_key] = user
     return email_index, username_index
 
 
 def _bangun_indeks_user():
-    """Membangun indeks hash map O(1) untuk pencarian user dan lomba dengan validasi duplikat."""
+    """Membangun indeks hash map O(1) in-memory untuk user dan lomba dengan validasi duplikat."""
     global _users_by_email, _users_by_username, _lomba_by_id
     email_index, username_index = _bangun_peta_user(users, "_bangun_indeks_user")
     lomba_index = {item["id"]: item for item in lomba_list if "id" in item}
@@ -389,20 +386,19 @@ def _bangun_indeks_user():
         _users_by_email = email_index
         _users_by_username = username_index
         _lomba_by_id = lomba_index
-        _publikasikan_snapshot_terkunci()
 
 
-def inisialisasi_data_store():
-    """Inisialisasi basis data dan muat koleksi awal ke memori secara atomic.
-    Menggunakan variabel lokal sebelum mem-publish snapshot tunggal agar pembaca melihat state konsisten."""
+def inisialisasi_data_store(limit=PRELOAD_LIMIT):
+    """Inisialisasi basis data dan muat koleksi awal secara terbatas ke memori di bawah lock."""
     global users, _users_by_email, _users_by_username, lomba_list, _lomba_by_id, postingan_list, notifikasi_list, _partner_cache_versi
     try:
         from database.seeder import seed_database
         seed_database()
-        u = repository.muat_users()
-        l = repository.muat_lomba()
-        p = repository.muat_postingan()
-        n = repository.muat_notifikasi()
+        _seeded_paths.add(db.DB_PATH)
+        u = repository.muat_users(limit=limit)
+        l = repository.muat_lomba(limit=limit)
+        p = repository.muat_postingan(limit=limit)
+        n = repository.muat_notifikasi(limit=limit)
         new_email_index, new_username_index = _bangun_peta_user(u, "inisialisasi_data_store")
         new_lomba_index = {item["id"]: item for item in l if "id" in item}
         with _store_lock:
@@ -415,7 +411,6 @@ def inisialisasi_data_store():
             notifikasi_list = n
             _partner_kategori_cache.clear()
             _partner_cache_versi += 1
-            _publikasikan_snapshot_terkunci()
         return True
     except Exception as _e:
         penanganan_error.laporkan(_e, "inisialisasi_data_store")
@@ -423,28 +418,27 @@ def inisialisasi_data_store():
         return False
 
 
-def segarkan_dari_db():
-    """Muat ulang katalog lomba, postingan, dan notifikasi dari SQLite secara atomic melalui snapshot tunggal."""
+def segarkan_dari_db(limit=PRELOAD_LIMIT):
+    """Muat ulang katalog lomba, postingan, dan notifikasi dari SQLite di bawah lock."""
     global lomba_list, _lomba_by_id, postingan_list, notifikasi_list
     try:
-        l = repository.muat_lomba()
-        p = repository.muat_postingan()
-        n = repository.muat_notifikasi()
+        l = repository.muat_lomba(limit=limit)
+        p = repository.muat_postingan(limit=limit)
+        n = repository.muat_notifikasi(limit=limit)
         new_lomba_index = {item["id"]: item for item in l if "id" in item}
         with _store_lock:
             lomba_list = l
             _lomba_by_id = new_lomba_index
             postingan_list = p
             notifikasi_list = n
-            _publikasikan_snapshot_terkunci()
         return True
     except Exception as _e:
         penanganan_error.laporkan(_e, "segarkan_dari_db")
         return False
 
 
-# Inisialisasi awal saat pertama kali modul dimuat
-inisialisasi_data_store()
+# Hanya bangun indeks in-memory saat import modul (tanpa I/O DB sinkron saat startup import)
+_bangun_indeks_user()
 
 
 def find_user(email, password):
@@ -492,6 +486,7 @@ def username_exists(username, except_user=None):
 
 
 def add_user(nama, email, password):
+    _pastikan_db_terseed()
     email_bersih = (email or "").strip().lower()
     pass_hash = sandi.hash_password(password)
     user = {
@@ -513,13 +508,13 @@ def add_user(nama, email, password):
         users.append(user)
         if email_bersih:
             _users_by_email[email_bersih] = user
-        _publikasikan_snapshot_terkunci()
     return user
 
 
 def simpan_profil(user=None):
     """Menyimpan pembaruan profil user ke database SQLite secara persisten."""
     global current_user, users, _partner_cache_versi
+    _pastikan_db_terseed()
     user = user or current_user
     if user and user.get("email"):
         email_key = user["email"].strip().lower()
@@ -552,7 +547,6 @@ def simpan_profil(user=None):
                 _users_by_email[email_key] = target
             _partner_kategori_cache.clear()
             _partner_cache_versi += 1
-            _publikasikan_snapshot_terkunci()
 
 
 def minta_otp(email):
@@ -608,35 +602,36 @@ def is_biodata_complete(user):
 
 _pending_dilihat = {}
 _dilihat_cond = threading.Condition()
-_worker_dilihat_aktif = False
+_worker_dilihat_thread = None
 _worker_dilihat_stop = False
 
 
 def _jalankan_worker_dilihat():
-    """Jalankan satu worker daemon tunggal untuk menguras pembaruan counter dilihat."""
-    global _worker_dilihat_aktif
+    """Jalankan satu worker daemon tunggal yang dapat di-join saat aplikasi keluar."""
+    global _worker_dilihat_thread
     with _dilihat_cond:
-        if _worker_dilihat_aktif:
+        if _worker_dilihat_thread is not None and _worker_dilihat_thread.is_alive():
             return
-        _worker_dilihat_aktif = True
+        _worker_dilihat_stop = False
 
-    def _loop():
-        while True:
-            with _dilihat_cond:
-                while not _pending_dilihat and not _worker_dilihat_stop:
-                    _dilihat_cond.wait(timeout=1.0)
-                if not _pending_dilihat and _worker_dilihat_stop:
-                    return
-                batch = list(_pending_dilihat.items())
-                _pending_dilihat.clear()
-                _dilihat_cond.notify_all()
-            for lid, delta in batch:
-                try:
-                    repository.tambah_lomba_dilihat(lid, delta=delta)
-                except Exception as e:
-                    penanganan_error.laporkan(e, "tambah_lomba_dilihat")
+        def _loop():
+            while True:
+                with _dilihat_cond:
+                    while not _pending_dilihat and not _worker_dilihat_stop:
+                        _dilihat_cond.wait(timeout=1.0)
+                    if not _pending_dilihat and _worker_dilihat_stop:
+                        return
+                    batch = list(_pending_dilihat.items())
+                    _pending_dilihat.clear()
+                    _dilihat_cond.notify_all()
+                for lid, delta in batch:
+                    try:
+                        repository.tambah_lomba_dilihat(lid, delta=delta)
+                    except Exception as e:
+                        penanganan_error.laporkan(e, "tambah_lomba_dilihat")
 
-    threading.Thread(target=_loop, daemon=True).start()
+        _worker_dilihat_thread = threading.Thread(target=_loop, daemon=True)
+        _worker_dilihat_thread.start()
 
 
 def _tulis_lomba_dilihat_async(lomba_id):
@@ -649,14 +644,19 @@ def _tulis_lomba_dilihat_async(lomba_id):
         _dilihat_cond.notify_all()
 
 
-def tutup_worker_dilihat():
-    """Kuras sisa pembaruan counter dilihat sebelum aplikasi keluar."""
-    global _worker_dilihat_stop
+def tutup_worker_dilihat(timeout=2.0):
+    """Hentikan worker, tunggu batch in-flight selesai (join), lalu kuras sisa counter sebelum keluar."""
+    global _worker_dilihat_stop, _worker_dilihat_thread
     with _dilihat_cond:
         _worker_dilihat_stop = True
         _dilihat_cond.notify_all()
+        worker_ref = _worker_dilihat_thread
+    if worker_ref is not None and worker_ref.is_alive():
+        worker_ref.join(timeout=timeout)
+    with _dilihat_cond:
         batch = list(_pending_dilihat.items())
         _pending_dilihat.clear()
+        _worker_dilihat_thread = None
     for lid, delta in batch:
         try:
             repository.tambah_lomba_dilihat(lid, delta=delta)
@@ -668,19 +668,18 @@ atexit.register(tutup_worker_dilihat)
 
 
 def get_lomba(lomba_id):
-    snap = _snapshot
-    lomba = snap["lomba_by_id"].get(lomba_id)
-    if lomba is None:
-        for item in snap["lomba_list"]:
-            if item.get("id") == lomba_id:
-                lomba = item
-                break
-    if lomba is not None:
-        with _store_lock:
-            lomba["dilihat"] = lomba.get("dilihat", 0) + 1
-        _tulis_lomba_dilihat_async(lomba_id)
-        return lomba
-    return None
+    with _store_lock:
+        lomba = _lomba_by_id.get(lomba_id)
+        if lomba is None:
+            for item in lomba_list:
+                if item.get("id") == lomba_id:
+                    lomba = item
+                    break
+        if lomba is None:
+            return None
+        lomba["dilihat"] = lomba.get("dilihat", 0) + 1
+    _tulis_lomba_dilihat_async(lomba_id)
+    return lomba
 
 
 def get_upcoming(count):
@@ -688,14 +687,16 @@ def get_upcoming(count):
     if count <= 0:
         return []
     import heapq
-    snap = _snapshot
+    with _store_lock:
+        kandidat = list(lomba_list)
     # [Bug #005]: Gunakan default 999999 agar kompetisi tanpa sisa_hari tidak diurutkan paling awal
-    return heapq.nsmallest(count, snap["lomba_list"], key=lambda lomba: lomba.get("sisa_hari", 999999))
+    return heapq.nsmallest(count, kandidat, key=lambda lomba: lomba.get("sisa_hari", 999999))
 
 
 def add_to_history(lomba_id):
     """Dicatat setiap lomba dibuka; yang terbaru di urutan pertama."""
     if current_user and current_user.get("email"):
+        _pastikan_db_terseed()
         try:
             repository.catat_riwayat(current_user["email"], lomba_id)
         except Exception as e:
@@ -722,8 +723,10 @@ def _cocok_kategori(user, kategori_dipilih):
 def get_partners(kategori_dipilih=(), urutan=URUTAN_DEFAULT):
     """Daftar calon rekan tim (bukan user yang sedang login, biodata lengkap, punya keahlian).
     kategori_dipilih kosong = semua kategori. urutan: 'Cari Rekan' (urutan asli), 'Nama A-Z', 'Nama Z-A'."""
+    with _store_lock:
+        daftar_snap = list(users)
     hasil = []
-    for user in users:
+    for user in daftar_snap:
         if current_user is not None and user["email"] == current_user["email"]:
             continue
         if not is_biodata_complete(user) or len(user["keahlian"]) == 0:
@@ -835,7 +838,9 @@ def get_lomba_filter(filter_dipilih, urutan=URUTAN_LOMBA_DEFAULT):
         if opsi:
             filter_bersih[kunci] = opsi
 
-    for lomba in lomba_list:
+    with _store_lock:
+        daftar_lomba = list(lomba_list)
+    for lomba in daftar_lomba:
         cocok = True
         for kunci, pilihan in filter_bersih.items():
             if kunci == "jenjang":
@@ -869,13 +874,16 @@ def _milik_saya(item):
 def get_postingan(status=None):
     """Postingan milik user YANG LOGIN. status=None -> semua; selain itu hanya yang statusnya cocok.
     (Dulu mengembalikan postingan SEMUA user, jadi 'Postingan Saya' memperlihatkan data orang lain.)"""
-    return [post for post in postingan_list if _milik_saya(post) and (status is None or post["status"] == status)]
+    with _store_lock:
+        daftar = list(postingan_list)
+    return [post for post in daftar if _milik_saya(post) and (status is None or post["status"] == status)]
 
 
 def get_postingan_by_id(post_id):
-    for post in postingan_list:
-        if post["id"] == post_id and _milik_saya(post):
-            return post
+    with _store_lock:
+        for post in postingan_list:
+            if post["id"] == post_id and _milik_saya(post):
+                return post
     return None
 
 
@@ -884,40 +892,51 @@ def tambah_postingan(data):
     global postingan_list
     if not current_user:                                  # dulu: diam-diam diunggah atas nama demo@teamup.com
         raise repository.HakAksesDitolak("Anda harus masuk terlebih dahulu untuk mengunggah postingan.")
+    _pastikan_db_terseed()
     post_id = repository.tambah_postingan(current_user["email"], data)     # gagal -> error naik ke UI
-    postingan_list = repository.muat_postingan()
+    baru = repository.muat_postingan(limit=PRELOAD_LIMIT)
+    with _store_lock:
+        postingan_list = baru
     return get_postingan_by_id(post_id)
 
 
 def kirim_ulang_postingan(post_id, data):
     """Perbaikan dari status Revisi -> simpan ke DB via repository, status kembali Ditangguhkan."""
     global postingan_list
+    _pastikan_db_terseed()
     try:
         repository.perbarui_postingan(post_id, data, _email_aktif())
     except repository.HakAksesDitolak:
         penanganan_error.catat_keamanan("akses_ditolak", aksi="perbarui_postingan", id=post_id, pelaku=_email_aktif())
         raise                                             # dulu: ditelan, lalu data di memori tetap diubah
-    postingan_list = repository.muat_postingan()
+    baru = repository.muat_postingan(limit=PRELOAD_LIMIT)
+    with _store_lock:
+        postingan_list = baru
     return get_postingan_by_id(post_id)
 
 
 def hapus_postingan(post_id):
     """Batalkan/hapus pengajuan dari DB via repository."""
     global postingan_list
+    _pastikan_db_terseed()
     try:
         repository.hapus_postingan(post_id, _email_aktif())
     except repository.HakAksesDitolak:
         penanganan_error.catat_keamanan("akses_ditolak", aksi="hapus_postingan", id=post_id, pelaku=_email_aktif())
         raise
-    postingan_list = repository.muat_postingan()
+    baru = repository.muat_postingan(limit=PRELOAD_LIMIT)
+    with _store_lock:
+        postingan_list = baru
 
 
 def hitung_postingan():
     """{'Semua': 4, 'Ditangguhkan': 1, ...} untuk angka di chip filter.
     Dihitung dalam satu kali iterasi O(N) tanpa pembuatan list perantara berulang."""
+    with _store_lock:
+        daftar = list(postingan_list)
     hasil = {s: 0 for s in STATUS_POSTINGAN}
     total = 0
-    for post in postingan_list:
+    for post in daftar:
         if _milik_saya(post):
             total += 1
             st = post.get("status")
@@ -929,20 +948,24 @@ def hitung_postingan():
 
 def get_notifikasi(hanya_belum_dibaca=False):
     """Notifikasi terbaru di atas. hanya_belum_dibaca=True -> untuk tab 'Belum dibaca'."""
-    hasil = [n for n in notifikasi_list if _milik_saya(n) and not (hanya_belum_dibaca and n["dibaca"])]
+    with _store_lock:
+        daftar = list(notifikasi_list)
+    hasil = [n for n in daftar if _milik_saya(n) and not (hanya_belum_dibaca and n["dibaca"])]
     # [Bug #023]: In-place sort untuk menghemat alokasi list ganda
     hasil.sort(key=lambda n: n["menit_lalu"])
     return hasil
 
 
 def get_notifikasi_by_id(notif_id):
-    for notif in notifikasi_list:
-        if notif["id"] == notif_id and _milik_saya(notif):
-            return notif
+    with _store_lock:
+        for notif in notifikasi_list:
+            if notif["id"] == notif_id and _milik_saya(notif):
+                return notif
     return None
 
 
 def tandai_dibaca(notif_id):
+    _pastikan_db_terseed()
     try:
         repository.tandai_dibaca(notif_id, _email_aktif())
     except repository.HakAksesDitolak:
@@ -952,9 +975,11 @@ def tandai_dibaca(notif_id):
         penanganan_error.laporkan(e, "tandai_dibaca")     # dicatat ke log; layar tidak berubah
         return False
     # [Bug #006]: Keberhasilan update database adalah sumber kebenaran utama
-    notif = get_notifikasi_by_id(notif_id)
-    if notif is not None:
-        notif["dibaca"] = True
+    with _store_lock:
+        for notif in notifikasi_list:
+            if notif["id"] == notif_id and _milik_saya(notif):
+                notif["dibaca"] = True
+                break
     return True
 
 
@@ -962,7 +987,12 @@ def get_history():
     """Lomba yang pernah dibuka user, yang terbaru di atas (dengan cache sesi)."""
     global history, _history_cache_email
     email_aktif = (current_user.get("email") or "").strip().lower() if current_user else None
-    if email_aktif and _history_cache_email != email_aktif:
+    if not email_aktif:
+        history = []
+        _history_cache_email = None
+        return []
+    _pastikan_db_terseed()
+    if _history_cache_email != email_aktif:
         # Kosongkan riwayat user sebelumnya sebelum memuat ulang agar tidak bocor jika gagal
         history = []
         _history_cache_email = None
@@ -974,10 +1004,11 @@ def get_history():
         except Exception as e:
             penanganan_error.laporkan(e, "get_history")
             return []
-    indeks = _snapshot["lomba_by_id"]
-    if not indeks and lomba_list:
-        indeks = {lomba["id"]: lomba for lomba in lomba_list if "id" in lomba}
-    return [indeks[lomba_id] for lomba_id in history if lomba_id in indeks]
+    with _store_lock:
+        indeks = _lomba_by_id
+        if not indeks and lomba_list:
+            indeks = {lomba["id"]: lomba for lomba in lomba_list if "id" in lomba}
+        return [indeks[lomba_id] for lomba_id in history if lomba_id in indeks]
 
 
 def reset_sesi_user():
