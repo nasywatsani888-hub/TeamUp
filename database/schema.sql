@@ -73,12 +73,15 @@ CREATE TABLE IF NOT EXISTS lomba (
     cakupan             TEXT NOT NULL DEFAULT 'Nasional'
                         CHECK (cakupan IN ('Lokal/Regional', 'Nasional', 'Internasional')),
     biaya               TEXT NOT NULL DEFAULT 'Gratis' CHECK (biaya IN ('Gratis', 'Berbayar')),
+    judul_norm          TEXT NOT NULL DEFAULT '',            -- normalisasi NFKC + casefold untuk deduplikasi Unicode
+    penyelenggara_norm  TEXT NOT NULL DEFAULT '',            -- normalisasi NFKC + casefold untuk deduplikasi Unicode
     remark              TEXT NOT NULL DEFAULT ''             -- Catatan audit (mis. "Verifikasi kurator", "Seeder")
 );
 CREATE INDEX IF NOT EXISTS idx_lomba_kategori ON lomba(kategori);
 CREATE INDEX IF NOT EXISTS idx_lomba_tenggat  ON lomba(tenggat_pendaftaran);
 -- [Bug #050]: Indeks case-insensitive judul dan penyelenggara untuk deduplikasi instan O(log N)
 CREATE INDEX IF NOT EXISTS idx_lomba_judul_penyelenggara ON lomba(judul COLLATE NOCASE, penyelenggara COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_lomba_norm ON lomba(judul_norm, penyelenggara_norm);
 
 -- Satu lomba bisa untuk beberapa jenjang (atribut berganda dipecah ke tabel sendiri -> 1NF)
 CREATE TABLE IF NOT EXISTS lomba_jenjang (

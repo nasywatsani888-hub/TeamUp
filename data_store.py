@@ -1,6 +1,7 @@
 # data_store.py — data SEMENTARA di memori (tanpa database)
 # Data hilang saat aplikasi ditutup. Database baru dipakai di pertemuan 9.
 from datetime import date, timedelta
+import queue
 import threading
 import hak_akses
 import keamanan_akun
@@ -587,15 +588,39 @@ def is_biodata_complete(user):
             and user["universitas"] != "" and user["domisili"] != "")
 
 
-def _tulis_lomba_dilihat_async(lomba_id):
-    """Menulis counter dilihat ke database di background thread agar UI tetap responsif."""
-    def _pekerja():
-        try:
-            repository.tambah_lomba_dilihat(lomba_id)
-        except Exception as e:
-            penanganan_error.laporkan(e, "tambah_lomba_dilihat")
+_antrian_dilihat = queue.Queue(maxsize=256)
+_worker_dilihat_lock = threading.Lock()
+_worker_dilihat_aktif = False
 
-    threading.Thread(target=_pekerja, daemon=True).start()
+
+def _jalankan_worker_dilihat():
+    """Jalankan satu worker daemon tunggal untuk memproses antrean counter dilihat."""
+    global _worker_dilihat_aktif
+    with _worker_dilihat_lock:
+        if _worker_dilihat_aktif:
+            return
+        _worker_dilihat_aktif = True
+
+        def _loop():
+            while True:
+                lomba_id = _antrian_dilihat.get()
+                try:
+                    repository.tambah_lomba_dilihat(lomba_id)
+                except Exception as e:
+                    penanganan_error.laporkan(e, "tambah_lomba_dilihat")
+                finally:
+                    _antrian_dilihat.task_done()
+
+        threading.Thread(target=_loop, daemon=True).start()
+
+
+def _tulis_lomba_dilihat_async(lomba_id):
+    """Kirim pembaruan counter dilihat ke antrean terbatas dengan satu daemon worker tunggal."""
+    _jalankan_worker_dilihat()
+    try:
+        _antrian_dilihat.put_nowait(lomba_id)
+    except queue.Full:
+        pass
 
 
 def get_lomba(lomba_id):
@@ -716,9 +741,12 @@ def cari_partner_sesuai_keahlian(kategori_lomba, count=3):
 
 def _rentang_tim(teks):
     """'2-4 Anggota' -> (2, 4); 'Individu' -> (1, 1); '3 Anggota' -> (3, 3)."""
-    if teks.lower().startswith("individu"):
+    teks_bersih = str(teks or "")
+    if not teks_bersih:
+        return (0, 0)
+    if teks_bersih.lower().startswith("individu"):
         return (1, 1)
-    angka = [int(x) for x in "".join(c if c.isdigit() else " " for c in teks).split()]
+    angka = [int(x) for x in "".join(c if c.isdigit() else " " for c in teks_bersih).split()]
     if not angka:
         return (0, 0)
     return (min(angka), max(angka))
@@ -726,7 +754,10 @@ def _rentang_tim(teks):
 
 def _cocok_anggota(lomba, pilihan):
     """True kalau rentang anggota lomba beririsan dengan salah satu pilihan."""
-    awal, akhir = _rentang_tim(lomba["anggota_tim"])
+    anggota_teks = lomba.get("anggota_tim", "")
+    if not anggota_teks:
+        return False
+    awal, akhir = _rentang_tim(anggota_teks)
     for opsi in pilihan:
         if opsi == "Lainnya":
             if not any(awal <= b and akhir >= a for a, b in _RENTANG_ANGGOTA.values()):
@@ -880,6 +911,9 @@ def get_history():
     global history, _history_cache_email
     email_aktif = (current_user.get("email") or "").strip().lower() if current_user else None
     if email_aktif and _history_cache_email != email_aktif:
+        # Kosongkan riwayat user sebelumnya sebelum memuat ulang agar tidak bocor jika gagal
+        history = []
+        _history_cache_email = None
         try:
             db_history = repository.muat_riwayat(current_user["email"])
             if db_history is not None:
@@ -887,6 +921,7 @@ def get_history():
                 _history_cache_email = email_aktif
         except Exception as e:
             penanganan_error.laporkan(e, "get_history")
+            return []
     indeks = _snapshot["lomba_by_id"]
     if not indeks and lomba_list:
         indeks = {lomba["id"]: lomba for lomba in lomba_list if "id" in lomba}

@@ -34,6 +34,7 @@ class HakAksesDitolak(AturanBisnis):
 FORMAT_WAKTU = "%Y-%m-%d %H:%M:%S"
 DEFAULT_LIMIT = 500
 MAX_LIMIT = DEFAULT_LIMIT * 4
+MAX_OFFSET = 5000
 KOLOM_PROFIL = ("nama", "username", "prodi", "universitas", "domisili", "bio", "instagram", "foto")
 
 
@@ -43,6 +44,25 @@ def _batas_halaman(limit):
     if lim <= 0:
         return 0
     return min(lim, MAX_LIMIT)
+
+
+def _validasi_offset(offset):
+    """Batasi offset agar query tidak memindai terlalu banyak baris; arahkan ke keyset cursor untuk halaman dalam."""
+    try:
+        off = max(0, int(offset or 0))
+    except (TypeError, ValueError) as exc:
+        raise DataTidakValid(f"Nilai offset tidak valid: {offset}") from exc
+    if off > MAX_OFFSET:
+        raise DataTidakValid(f"Offset melebihi batas maksimum ({MAX_OFFSET}); gunakan keyset cursor.")
+    return off
+
+
+def _validasi_cursor_id(cursor_id):
+    """Validasi cursor_id menjadi integer atau lempar DataTidakValid."""
+    try:
+        return int(cursor_id)
+    except (TypeError, ValueError) as exc:
+        raise DataTidakValid(f"Nilai cursor_id tidak valid: {cursor_id}") from exc
 KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen")
 
 
@@ -112,15 +132,16 @@ def muat_users(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
+    off = _validasi_offset(offset) if cursor_id is None else 0
+    cid = _validasi_cursor_id(cursor_id) if cursor_id is not None else None
     with db.koneksi() as c:
         sql = "SELECT * FROM users"
         params = []
-        if cursor_id is not None:
+        if cid is not None:
             sql += " WHERE id > ?"
-            params.append(int(cursor_id))
+            params.append(cid)
         sql += " ORDER BY id"
-        off = max(0, int(offset or 0))
-        if cursor_id is None and off > 0:
+        if cid is None and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
         else:
@@ -256,16 +277,17 @@ def muat_lomba(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
+    off = _validasi_offset(offset) if cursor_id is None else 0
+    cid = _validasi_cursor_id(cursor_id) if cursor_id is not None else None
     sekarang = _sekarang()
     with db.koneksi() as c:
         sql = "SELECT * FROM lomba"
         params = []
-        if cursor_id is not None:
+        if cid is not None:
             sql += " WHERE id > ?"
-            params.append(int(cursor_id))
+            params.append(cid)
         sql += " ORDER BY id"
-        off = max(0, int(offset or 0))
-        if cursor_id is None and off > 0:
+        if cid is None and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
         else:
@@ -374,6 +396,8 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
+    off = _validasi_offset(offset) if not pakai_cursor else 0
+    cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
 
     with db.koneksi() as c:
         sql = "SELECT p.*, u.email AS pemilik FROM postingan p JOIN users u ON u.id = p.user_id"
@@ -387,12 +411,11 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
             params.append(status)
         if pakai_cursor:
             kondisi.append("(p.dibuat_pada < ? OR (p.dibuat_pada = ? AND p.id < ?))")
-            params.extend([cursor_dibuat_pada, cursor_dibuat_pada, int(cursor_id)])
+            params.extend([cursor_dibuat_pada, cursor_dibuat_pada, cid])
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY p.dibuat_pada DESC, p.id DESC"
 
-        off = max(0, int(offset or 0))
         if not pakai_cursor and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
@@ -489,21 +512,22 @@ def _normalisasi_teks(teks):
 def _publikasikan_ke_lomba(c, baris, sekarang):
     """
     Salin postingan yang disetujui ke katalog tabel 'lomba' jika belum ada.
-    Cek duplikasi cepat memakai indeks COLLATE NOCASE, lalu fallback Unicode casefold.
+    Cek duplikasi memakai indeks COLLATE NOCASE dan indeks normalisasi Unicode (idx_lomba_norm).
     """
     penyelenggara = baris["penyelenggara"] or "Penyelenggara Terverifikasi"
+    judul_norm = _normalisasi_teks(baris["judul"])
+    penyelenggara_norm = _normalisasi_teks(penyelenggara)
     sudah_ada = c.execute(
-        "SELECT id FROM lomba WHERE judul = ? COLLATE NOCASE AND penyelenggara = ? COLLATE NOCASE",
-        (baris["judul"], penyelenggara)
+        "SELECT id FROM lomba WHERE judul = ? COLLATE NOCASE AND penyelenggara = ? COLLATE NOCASE LIMIT 1",
+        (baris["judul"], penyelenggara),
     ).fetchone()
     if sudah_ada:
         return
-    c.create_function("NORM_CF", 1, _normalisasi_teks)
-    sudah_ada_unicode = c.execute(
-        "SELECT id FROM lomba WHERE NORM_CF(judul) = ? AND NORM_CF(penyelenggara) = ? LIMIT 1",
-        (_normalisasi_teks(baris["judul"]), _normalisasi_teks(penyelenggara)),
+    sudah_ada_norm = c.execute(
+        "SELECT id FROM lomba WHERE judul_norm = ? AND penyelenggara_norm = ? LIMIT 1",
+        (judul_norm, penyelenggara_norm),
     ).fetchone()
-    if sudah_ada_unicode:
+    if sudah_ada_norm:
         return
 
     tenggat = baris["tenggat_lomba"] or (_sekarang() + timedelta(days=30)).date().isoformat()
@@ -511,10 +535,11 @@ def _publikasikan_ke_lomba(c, baris, sekarang):
     jenis = _petakan_jenis_lomba(baris["kategori"])
     cur = c.execute(
         "INSERT INTO lomba(judul, penyelenggara, kategori, warna, tanggal_pelaksanaan, "
-        "tenggat_pendaftaran, deskripsi, link, diunggah_pada, jenis) "
-        "VALUES (?, ?, ?, '#1B2A5E', ?, ?, ?, ?, ?, ?)",
+        "tenggat_pendaftaran, deskripsi, link, diunggah_pada, jenis, judul_norm, penyelenggara_norm) "
+        "VALUES (?, ?, ?, '#1B2A5E', ?, ?, ?, ?, ?, ?, ?, ?)",
         (baris["judul"], penyelenggara, baris["kategori"] or "Umum", tanggal_pel,
-         tenggat, baris["deskripsi"] or "", baris["link"] or "", sekarang, jenis)
+         tenggat, baris["deskripsi"] or "", baris["link"] or "", sekarang, jenis,
+         judul_norm, penyelenggara_norm),
     )
     lomba_id = cur.lastrowid
     c.execute("INSERT OR IGNORE INTO lomba_jenjang(lomba_id, jenjang) VALUES (?, 'Mahasiswa')", (lomba_id,))
@@ -560,6 +585,8 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
+    off = _validasi_offset(offset) if not pakai_cursor else 0
+    cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
 
     sekarang = _sekarang()
     with db.koneksi() as c:
@@ -574,12 +601,11 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_
             kondisi.append("n.dibaca = 0")
         if pakai_cursor:
             kondisi.append("(n.dibuat_pada < ? OR (n.dibuat_pada = ? AND n.id < ?))")
-            params.extend([cursor_dibuat_pada, cursor_dibuat_pada, int(cursor_id)])
+            params.extend([cursor_dibuat_pada, cursor_dibuat_pada, cid])
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY n.dibuat_pada DESC, n.id DESC"
 
-        off = max(0, int(offset or 0))
         if not pakai_cursor and off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])
@@ -645,11 +671,11 @@ def muat_riwayat(email, limit=DEFAULT_LIMIT, offset=0):
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
+    off = _validasi_offset(offset)
     with db.koneksi() as c:
         sql = ("SELECT r.lomba_id FROM riwayat r JOIN users u ON u.id = r.user_id WHERE u.email = ? "
                "ORDER BY r.dibuka_pada DESC, r.id DESC")
         params = [email]
-        off = max(0, int(offset or 0))
         if off > 0:
             sql += " LIMIT ? OFFSET ?"
             params.extend([lim, off])

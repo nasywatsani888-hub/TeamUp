@@ -8,6 +8,7 @@
 #   * [Bug #059]: Normalisasi data 'syarat' lomba (mencegah string diiterasi per-karakter).
 import sys
 import os
+import unicodedata
 from datetime import date, datetime, timedelta
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -93,16 +94,22 @@ def seed_database():
                 tenggat_iso = (sekarang.date() + timedelta(days=sisa_hari)).isoformat()
                 diunggah_iso = (sekarang - timedelta(days=l.get("diunggah_hari_lalu", 0))).strftime("%Y-%m-%d %H:%M:%S")
 
+                judul_str = l.get("judul", "")
+                penyelenggara_str = l.get("penyelenggara", "")
+                judul_norm = unicodedata.normalize("NFKC", judul_str).strip().casefold()
+                penyelenggara_norm = unicodedata.normalize("NFKC", penyelenggara_str).strip().casefold()
+
                 cursor.execute("""
                     INSERT INTO lomba (
                         id, judul, penyelenggara, kategori, warna,
                         tanggal_pelaksanaan, tenggat_pendaftaran, tim_min, tim_maks,
-                        deskripsi, link, diunggah_pada, dilihat, jenis, cakupan, biaya, remark
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        deskripsi, link, diunggah_pada, dilihat, jenis, cakupan, biaya,
+                        judul_norm, penyelenggara_norm, remark
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """, (
                     l.get("id"),
-                    l.get("judul", ""),
-                    l.get("penyelenggara", ""),
+                    judul_str,
+                    penyelenggara_str,
                     l.get("kategori", ""),
                     l.get("warna", "#1B2A5E"),
                     l.get("tanggal_pelaksanaan", ""),
@@ -116,6 +123,8 @@ def seed_database():
                     l.get("jenis", "Lainnya"),
                     l.get("cakupan", "Nasional"),
                     l.get("biaya", "Gratis"),
+                    judul_norm,
+                    penyelenggara_norm,
                     l.get("remark", "Lomba contoh seeder")
                 ))
                 lomba_id = l.get("id")
