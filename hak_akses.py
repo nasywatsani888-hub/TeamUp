@@ -51,9 +51,14 @@ def _muat_admin():
     hasil = {_normal(e) for e in os.environ.get("TEAMUP_ADMIN", "").split(",") if e.strip()}
     try:
         import config
-        hasil |= {_normal(e) for e in getattr(config, "ADMIN_EMAILS", ())}
-    except ImportError:
-        pass
+    except ModuleNotFoundError as exc:
+        if exc.name != "config":        # yang hilang bukan config, melainkan paket yang diimpor config -> jangan disembunyikan
+            raise
+    else:
+        daftar = getattr(config, "ADMIN_EMAILS", ())
+        if isinstance(daftar, str):     # satu email berupa string: jangan dipecah per huruf
+            daftar = daftar.split(",")
+        hasil |= {_normal(e) for e in daftar if _normal(e)}
     return hasil
 
 
@@ -98,11 +103,13 @@ def boleh_ubah_postingan(pelaku, pemilik, status):
 
 
 def boleh_hapus_postingan(pelaku, pemilik, status):
-    """Menghapus / membatalkan pengajuan: pemiliknya sendiri, dan bukan yang sudah Disetujui."""
+    """Menghapus / membatalkan pengajuan: pemiliknya sendiri, status valid, dan bukan yang sudah Disetujui."""
     if not _normal(pelaku):
         return False, "Anda harus masuk terlebih dahulu."
     if not sama_orang(pelaku, pemilik):
         return False, "Hanya pemilik yang dapat menghapus pengajuan ini"
+    if status not in STATUS_VALID:
+        return False, f"Status postingan tidak valid: {status}"
     if status in STATUS_TIDAK_BISA_DIHAPUS:
         return False, "Postingan yang sudah disetujui tidak bisa dihapus"
     return True, ""

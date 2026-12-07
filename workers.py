@@ -128,3 +128,39 @@ def tunggu_selesai(ms=3000):
     if selesai:
         _aktif.clear()   # semua thread sudah selesai; jangan menunggu signal 'lepas' yang masih mengantre
     return selesai
+
+
+class JembatanStartup(QObject):
+    """Jembatan signal lintas-thread agar setup penyimpanan startup tidak memblokir thread UI."""
+    kemajuan = Signal(str)
+    selesai = Signal()
+    galat = Signal(str)
+
+
+def jalankan_startup(fungsi_persiapan, saat_kemajuan=None, saat_selesai=None, saat_galat=None):
+    """Jalankan fungsi persiapan startup di thread latar belakang dengan queued signal Qt."""
+    jembatan = JembatanStartup()
+    if saat_kemajuan:
+        jembatan.kemajuan.connect(saat_kemajuan)
+    if saat_selesai:
+        jembatan.selesai.connect(saat_selesai)
+    if saat_galat:
+        jembatan.galat.connect(saat_galat)
+
+    def _pekerja():
+        try:
+            fungsi_persiapan(jembatan.kemajuan.emit)
+        except Exception:
+            baris_akhir = traceback.format_exc(limit=3).strip().splitlines()[-1]
+            try:
+                jembatan.galat.emit(baris_akhir)
+            except RuntimeError:
+                pass
+            return
+        try:
+            jembatan.selesai.emit()
+        except RuntimeError:
+            pass
+
+    threading.Thread(target=_pekerja, daemon=True).start()
+    return jembatan

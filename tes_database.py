@@ -12,6 +12,23 @@ from database.db import get_connection, query_all, query_one, execute_commit
 from database.seeder import seed_database
 
 
+HITUNG_BARIS = {
+    "users": "SELECT COUNT(*) FROM users;",
+    "keahlian": "SELECT COUNT(*) FROM keahlian;",
+    "user_keahlian": "SELECT COUNT(*) FROM user_keahlian;",
+    "pengalaman": "SELECT COUNT(*) FROM pengalaman;",
+    "lomba": "SELECT COUNT(*) FROM lomba;",
+    "lomba_jenjang": "SELECT COUNT(*) FROM lomba_jenjang;",
+    "syarat_lomba": "SELECT COUNT(*) FROM syarat_lomba;",
+    "poster_lomba": "SELECT COUNT(*) FROM poster_lomba;",
+    "postingan": "SELECT COUNT(*) FROM postingan;",
+    "notifikasi": "SELECT COUNT(*) FROM notifikasi;",
+    "riwayat": "SELECT COUNT(*) FROM riwayat;",
+    "tim": "SELECT COUNT(*) FROM tim;",
+    "anggota_tim": "SELECT COUNT(*) FROM anggota_tim;",
+}
+
+
 def garis(judul=""):
     if judul:
         print(f"\n{'=' * 20} {judul} {'=' * 20}")
@@ -27,7 +44,11 @@ def tes_1_cek_tabel():
         tables = [row[0] for row in cursor.fetchall()]
         print(f"Total tabel ditemukan: {len(tables)}")
         for i, t in enumerate(tables, 1):
-            cursor.execute(f"SELECT COUNT(*) FROM {t};")
+            sql = HITUNG_BARIS.get(t)          # nama tabel hanya dari daftar tetap, bukan disambung ke SQL
+            if sql is None:
+                print(f"  {i}. Tabel '{t:<15}' -> (tidak ada di daftar HITUNG_BARIS)")
+                continue
+            cursor.execute(sql)
             count = cursor.fetchone()[0]
             print(f"  {i}. Tabel '{t:<15}' -> {count} baris data")
 

@@ -47,14 +47,14 @@ def get_connection():
     Buka koneksi ke database SQLite lokal.
     - row_factory = sqlite3.Row: hasil SELECT bisa diakses seperti dictionary (row['nama']).
     - foreign_keys = ON: relasi antar-tabel dan CASCADE delete aktif.
-    - journal_mode = WAL: Write-Ahead Logging untuk konkurensi baca/tulis tinggi.
     - busy_timeout = 5000: tunggu hingga 5 detik saat database terkunci.
+    Mode WAL TIDAK diatur di sini: ia disetel SEKALI di init_db() (tersimpan permanen di file database),
+    supaya banyak koneksi yang dibuka bersamaan tidak berebut mengubah journal_mode.
     """
     conn = sqlite3.connect(DB_PATH, timeout=5.0)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA busy_timeout = 5000;")
         return conn
     except Exception:
@@ -262,7 +262,24 @@ def _cadangkan_korup_eksklusif(db_path):
     raise RuntimeError(f"Gagal menemukan nama cadangan unik untuk database korup '{db_path}'.")
 
 
+def _aktifkan_wal_sekali():
+    """Setel journal_mode = WAL satu kali (mode ini menetap di file database). Dipanggil dari init_db()
+    sebelum koneksi lain dibuka bersamaan, bukan pada setiap get_connection()."""
+    conn = sqlite3.connect(DB_PATH, timeout=5.0)
+    try:
+        conn.execute("PRAGMA journal_mode = WAL;")
+    finally:
+        conn.close()
+
+
 def init_db():
+    """Menyiapkan database lalu memastikan mode WAL aktif (sekali). Lihat _siapkan_db() untuk rincian."""
+    hasil = _siapkan_db()
+    _aktifkan_wal_sekali()
+    return hasil
+
+
+def _siapkan_db():
     """
     Menyiapkan database. Mengembalikan 'dibuat', 'terbaru', atau 'dimigrasi'.
       - database baru            -> buat semua tabel, tandai versi terbaru.

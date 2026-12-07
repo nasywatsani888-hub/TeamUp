@@ -37,6 +37,20 @@ MAX_LIMIT = DEFAULT_LIMIT * 4
 MAX_RELASI_PER_ITEM = 50
 KOLOM_PROFIL = ("nama", "username", "prodi", "universitas", "domisili", "bio", "instagram", "foto")
 
+# SQL statis (tanpa penyambungan string): kolom yang tidak diubah dipertahankan lewat CASE.
+_SQL_UBAH_PROFIL = (
+    "UPDATE users SET "
+    "nama = CASE WHEN :ubah_nama THEN :nama ELSE nama END, "
+    "username = CASE WHEN :ubah_username THEN :username ELSE username END, "
+    "prodi = CASE WHEN :ubah_prodi THEN :prodi ELSE prodi END, "
+    "universitas = CASE WHEN :ubah_universitas THEN :universitas ELSE universitas END, "
+    "domisili = CASE WHEN :ubah_domisili THEN :domisili ELSE domisili END, "
+    "bio = CASE WHEN :ubah_bio THEN :bio ELSE bio END, "
+    "instagram = CASE WHEN :ubah_instagram THEN :instagram ELSE instagram END, "
+    "foto = CASE WHEN :ubah_foto THEN :foto ELSE foto END "
+    "WHERE id = :id"
+)
+
 
 def _batas_halaman(limit):
     """Kembalikan batas jumlah baris yang aman (tidak pernah tanpa LIMIT)."""
@@ -46,16 +60,28 @@ def _batas_halaman(limit):
     return min(lim, MAX_LIMIT)
 
 
-def _validasi_offset(offset):
-    """Tolak paginasi OFFSET non-nol agar query hanya memakai keyset cursor + LIMIT."""
-    if offset is None or offset == "":
+def _parse_int_ketat(nilai, nama):
+    """Konversi nilai ke bilangan bulat secara ketat (tolak boolean dan angka pecahan)."""
+    if isinstance(nilai, bool):
+        raise DataTidakValid(f"Nilai {nama} tidak valid: {nilai}")
+    if isinstance(nilai, int):
+        return nilai
+    if isinstance(nilai, str):
+        teks = nilai.strip()
+        if teks:
+            try:
+                return int(teks)
+            except ValueError as exc:
+                raise DataTidakValid(f"Nilai {nama} tidak valid: {nilai}") from exc
+    raise DataTidakValid(f"Nilai {nama} harus berupa bilangan bulat: {nilai}")
+
+
+def _wajibkan_offset_nol(offset):
+    """OFFSET sengaja TIDAK didukung: nilai selain 0/None ditolak dengan DataTidakValid (bukan diabaikan diam-diam).
+    Halaman berikutnya diminta lewat keyset cursor + LIMIT."""
+    if offset is None or (isinstance(offset, str) and offset.strip() == ""):
         return 0
-    if isinstance(offset, bool):
-        raise DataTidakValid(f"Nilai offset tidak valid: {offset}")
-    try:
-        off = int(offset)
-    except (TypeError, ValueError) as exc:
-        raise DataTidakValid(f"Nilai offset tidak valid: {offset}") from exc
+    off = _parse_int_ketat(offset, "offset")
     if off != 0:
         raise DataTidakValid(
             "Paginasi OFFSET dinonaktifkan untuk mencegah pemindaian baris mendalam; gunakan keyset cursor."
@@ -64,11 +90,8 @@ def _validasi_offset(offset):
 
 
 def _validasi_cursor_id(cursor_id):
-    """Validasi cursor_id menjadi integer atau lempar DataTidakValid."""
-    try:
-        return int(cursor_id)
-    except (TypeError, ValueError) as exc:
-        raise DataTidakValid(f"Nilai cursor_id tidak valid: {cursor_id}") from exc
+    """Validasi cursor_id menjadi integer secara ketat (tolak boolean/float) atau lempar DataTidakValid."""
+    return _parse_int_ketat(cursor_id, "cursor_id")
 
 
 def _validasi_cursor_waktu(cursor_waktu, presisi_ms=False):
@@ -83,6 +106,22 @@ def _validasi_cursor_waktu(cursor_waktu, presisi_ms=False):
     except (TypeError, ValueError) as exc:
         raise DataTidakValid(f"Format cursor timestamp tidak valid: {cursor_waktu}") from exc
 KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen")
+
+# SQL statis untuk kirim ulang perbaikan postingan (kolom tak diubah dipertahankan lewat CASE).
+_SQL_UBAH_POSTINGAN = (
+    "UPDATE postingan SET "
+    "judul = CASE WHEN :ubah_judul THEN :judul ELSE judul END, "
+    "kategori = CASE WHEN :ubah_kategori THEN :kategori ELSE kategori END, "
+    "deskripsi = CASE WHEN :ubah_deskripsi THEN :deskripsi ELSE deskripsi END, "
+    "tanggal_lomba = CASE WHEN :ubah_tanggal_lomba THEN :tanggal_lomba ELSE tanggal_lomba END, "
+    "tenggat_lomba = CASE WHEN :ubah_tenggat_lomba THEN :tenggat_lomba ELSE tenggat_lomba END, "
+    "link = CASE WHEN :ubah_link THEN :link ELSE link END, "
+    "kontak = CASE WHEN :ubah_kontak THEN :kontak ELSE kontak END, "
+    "poster = CASE WHEN :ubah_poster THEN :poster ELSE poster END, "
+    "dokumen = CASE WHEN :ubah_dokumen THEN :dokumen ELSE dokumen END, "
+    "status = 'Ditangguhkan', alasan_singkat = '', catatan_admin = '', catatan_pada = NULL, "
+    "bagian_diperbaiki = '', dibuat_pada = :sekarang, diperbarui_pada = :sekarang WHERE id = :id"
+)
 
 
 # ------------------------------------------------------------------ waktu
@@ -124,11 +163,11 @@ def _chunk_list(lst, size=499):
 
 
 def _isi_relasi_terbatas(conn, parent_ids, sql_template, col_parent, col_nilai, batas=MAX_RELASI_PER_ITEM):
-    """Muat relasi 1-ke-N per induk secara terpaginasi (batas ROW_NUMBER SQL + batas list Python)."""
+    """Muat relasi 1-ke-N per induk secara batch (maks 499 induk per query, batas ROW_NUMBER SQL + Python)."""
     hasil = {}
     for chunk in _chunk_list(parent_ids, 499):
-        p_chunk = ",".join("?" for _ in chunk)
-        sql = sql_template.format(p_chunk=p_chunk)
+        tanda = ",".join("?" for _ in chunk)          # hanya placeholder '?' yang digabung ke klausa IN
+        sql = sql_template.format(p_chunk=tanda)       # nosec B608
         for r in conn.execute(sql, (*chunk, batas)):
             daftar = hasil.setdefault(r[col_parent], [])
             if len(daftar) < batas:
@@ -164,7 +203,7 @@ def muat_users(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    _validasi_offset(offset)
+    _wajibkan_offset_nol(offset)   # offset != 0 DITOLAK di sini; paginasi memakai keyset cursor
     cid = _validasi_cursor_id(cursor_id) if cursor_id is not None else None
     with db.koneksi() as c:
         sql = "SELECT * FROM users"
@@ -239,19 +278,20 @@ def _tulis_keahlian(c, user_id, daftar):
         return
 
     # 1. Masukkan nama-nama baru sekaligus
-    c.executemany("INSERT OR IGNORE INTO keahlian(nama) VALUES (?)", [(nama,) for nama in unik_daftar])
+    c.executemany("INSERT OR IGNORE INTO keahlian(nama) VALUES (?)", ((nama,) for nama in unik_daftar))
 
     # 2. Ambil ID semua keahlian terkait secara batch aman
     id_map = {}
     for chunk in _chunk_list(unik_daftar, 500):
-        p_chunk = ",".join("?" for _ in chunk)
-        for r in c.execute(f"SELECT id, nama FROM keahlian WHERE nama IN ({p_chunk})", chunk):
+        tanda = ",".join("?" for _ in chunk)          # hanya tanda '?'; nama keahlian tetap lewat parameter
+        for r in c.execute(f"SELECT id, nama FROM keahlian WHERE nama IN ({tanda})", chunk):  # nosec B608
             id_map[r["nama"]] = r["id"]
 
-    # 3. Hubungkan relasi user_keahlian secara batch
-    links = [(user_id, id_map[nama]) for nama in unik_daftar if nama in id_map]
-    if links:
-        c.executemany("INSERT OR IGNORE INTO user_keahlian(user_id, keahlian_id) VALUES (?, ?)", links)
+    # 3. Hubungkan relasi user_keahlian secara batch (generator expression tanpa materialisasi penuh)
+    c.executemany(
+        "INSERT OR IGNORE INTO user_keahlian(user_id, keahlian_id) VALUES (?, ?)",
+        ((user_id, id_map[nama]) for nama in unik_daftar if nama in id_map),
+    )
 
 
 def _tulis_pengalaman(c, user_id, daftar):
@@ -279,10 +319,13 @@ def perbarui_user(email, perubahan):
     """UPDATE profil. Keahlian & pengalaman diganti seluruhnya, dalam SATU transaksi dengan kolom profil."""
     with db.koneksi() as c:
         user_id = _id_user(c, email)
-        kolom = [k for k in KOLOM_PROFIL if k in perubahan]
-        if kolom:
-            nilai = [(perubahan[k] or None) if k == "username" else perubahan[k] for k in kolom]
-            c.execute(f"UPDATE users SET {', '.join(k + ' = ?' for k in kolom)} WHERE id = ?", (*nilai, user_id))
+        if any(k in perubahan for k in KOLOM_PROFIL):
+            param = {"id": user_id}
+            for k in KOLOM_PROFIL:
+                ada = k in perubahan
+                param["ubah_" + k] = 1 if ada else 0
+                param[k] = ((perubahan[k] or None) if k == "username" else perubahan[k]) if ada else None
+            c.execute(_SQL_UBAH_PROFIL, param)
         if "keahlian" in perubahan:
             _tulis_keahlian(c, user_id, perubahan["keahlian"])
         if "pengalaman" in perubahan:
@@ -297,10 +340,10 @@ def perbarui_password(email, password_hash):
 
 @_bungkus
 def hapus_user(email):
-    """DELETE akun user. Relasi keahlian, pengalaman, riwayat, dll otomatis terhapus via CASCADE."""
+    """DELETE akun user. Mengembalikan True bila ada baris terhapus, False bila email tidak ditemukan."""
     with db.koneksi() as c:
-        c.execute("DELETE FROM users WHERE email = ?", (email,))
-        return True
+        cur = c.execute("DELETE FROM users WHERE email = ?", (email,))
+        return cur.rowcount > 0
 
 
 # ================================================================== LOMBA
@@ -312,7 +355,7 @@ def muat_lomba(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    _validasi_offset(offset)
+    _wajibkan_offset_nol(offset)   # offset != 0 DITOLAK di sini; paginasi memakai keyset cursor
     cid = _validasi_cursor_id(cursor_id) if cursor_id is not None else None
     sekarang = _sekarang()
     with db.koneksi() as c:
@@ -453,7 +496,7 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    _validasi_offset(offset)
+    _wajibkan_offset_nol(offset)   # offset != 0 DITOLAK di sini; paginasi memakai keyset cursor
     cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
     cwaktu = _validasi_cursor_waktu(cursor_dibuat_pada) if pakai_cursor else None
 
@@ -508,15 +551,20 @@ def perbarui_postingan(post_id, data, email_pemilik=None):
         izin, pesan = hak_akses.boleh_ubah_postingan(email_pemilik, baris["pemilik"], baris["status"])
         if not izin:
             raise HakAksesDitolak(pesan)
-        kolom = [k for k in KOLOM_POSTINGAN if k in data]
-        nilai = [_iso(data[k]) if k in ("tanggal_lomba", "tenggat_lomba")
-                 else enkripsi.enkripsi_teks(data[k]) if k == "kontak" else data[k] for k in kolom]
         sekarang = _tulis_waktu(_sekarang())
-        set_kolom = (', '.join(k + ' = ?' for k in kolom) + ', ') if kolom else ''
-        c.execute(
-            f"UPDATE postingan SET {set_kolom}status = 'Ditangguhkan', "
-            "alasan_singkat = '', catatan_admin = '', catatan_pada = NULL, bagian_diperbaiki = '', "
-            "dibuat_pada = ?, diperbarui_pada = ? WHERE id = ?", (*nilai, sekarang, sekarang, post_id))
+        param = {"id": post_id, "sekarang": sekarang}
+        for k in KOLOM_POSTINGAN:
+            ada = k in data
+            param["ubah_" + k] = 1 if ada else 0
+            if not ada:
+                param[k] = None
+            elif k in ("tanggal_lomba", "tenggat_lomba"):
+                param[k] = _iso(data[k])
+            elif k == "kontak":
+                param[k] = enkripsi.enkripsi_teks(data[k])
+            else:
+                param[k] = data[k]
+        c.execute(_SQL_UBAH_POSTINGAN, param)
 
 
 @_bungkus
@@ -534,13 +582,21 @@ def hapus_postingan(post_id, email_pemilik=None):
         return True
 
 
+_SQL_COUNTER = {
+    "dilihat": "UPDATE postingan SET dilihat = MAX(0, dilihat + ?) WHERE id = ?",
+    "tersimpan": "UPDATE postingan SET tersimpan = MAX(0, tersimpan + ?) WHERE id = ?",
+    "partner_tertarik": "UPDATE postingan SET partner_tertarik = MAX(0, partner_tertarik + ?) WHERE id = ?",
+}
+
+
 @_bungkus
 def tambah_postingan_counter(post_id, kolom, delta=1):
     """Menaikkan counter postingan: dilihat, tersimpan, atau partner_tertarik."""
-    if kolom not in ("dilihat", "tersimpan", "partner_tertarik"):
+    sql = _SQL_COUNTER.get(kolom)
+    if sql is None:
         raise DataTidakValid(f"Kolom counter tidak dikenal: {kolom}")
     with db.koneksi() as c:
-        c.execute(f"UPDATE postingan SET {kolom} = MAX(0, {kolom} + ?) WHERE id = ?", (delta, post_id))
+        c.execute(sql, (delta, post_id))
 
 
 def _petakan_jenis_lomba(kategori):
@@ -637,7 +693,7 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    _validasi_offset(offset)
+    _wajibkan_offset_nol(offset)   # offset != 0 DITOLAK di sini; paginasi memakai keyset cursor
     cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
     cwaktu = _validasi_cursor_waktu(cursor_dibuat_pada) if pakai_cursor else None
 
@@ -722,7 +778,7 @@ def muat_riwayat(email, limit=DEFAULT_LIMIT, offset=0, cursor_dibuka_pada=None, 
     lim = _batas_halaman(limit)
     if lim <= 0:
         return []
-    _validasi_offset(offset)
+    _wajibkan_offset_nol(offset)   # offset != 0 DITOLAK di sini; paginasi memakai keyset cursor
     cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
     cwaktu = _validasi_cursor_waktu(cursor_dibuka_pada, presisi_ms=True) if pakai_cursor else None
     with db.koneksi() as c:

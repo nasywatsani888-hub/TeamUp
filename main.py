@@ -5,9 +5,9 @@ import gc
 import os
 os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 import sys
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
+from PySide6.QtCore import QEventLoop, Qt, QThreadPool, QTimer
+from PySide6.QtGui import QFontDatabase, QPixmap
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QSplashScreen, QStackedWidget
 
 import config
 import styles
@@ -39,18 +39,33 @@ def load_fonts():
                 QFontDatabase.addApplicationFont(os.path.join(fonts_dir, filename))
 
 
-def siapkan_penyimpanan():
-    """Pertemuan 11 — dijalankan SEKALI saat aplikasi mulai, sebelum jendela dibuat:
+def siapkan_penyimpanan(lapor=None):
+    """Pertemuan 11 — dijalankan SEKALI saat aplikasi mulai, sebelum jendela utama dibuat:
       1. buat folder data aplikasi (unggahan, cache, konfigurasi),
       2. buang cache disk yang basi / kebesaran,
       3. inisialisasi data_store & enkripsi kontak lama yang masih teks biasa,
       4. pulihkan email yang diingat (checkbox "Ingatkan saya") dari pengaturan.json."""
+    def _lapor(teks):
+        if lapor is not None:
+            lapor(teks)
+
+    _lapor("Menyiapkan folder data...")
     file_storage.siapkan_folder()
+    _lapor("Membersihkan cache...")
     disk_cache.bersihkan()
+    _lapor("Memuat data...")
     data_store.inisialisasi_data_store()
+    _lapor("Mengamankan data kontak...")
     repository.amankan_kontak_lama()
     if settings_store.ambil("ingat_email"):
         data_store.remembered_email = settings_store.ambil("email_terakhir")
+
+
+def _bidang_splash():
+    """Kanvas polos untuk layar splash saat startup."""
+    bidang = QPixmap(380, 110)
+    bidang.fill(Qt.GlobalColor.white)
+    return bidang
 
 
 class MainWindow(QMainWindow):
@@ -120,9 +135,51 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
 
     def closeEvent(self, event):
-        """Aplikasi ditutup: minta semua worker berhenti dan tunggu sebentar. Kalau tidak, Qt bisa
-        menutup saat thread masih jalan ('QThread: Destroyed while thread is still running')."""
-        workers.tunggu_selesai(3000)
+        """Aplikasi ditutup: batalkan worker aktif secara non-blocking lewat event loop Qt."""
+        if getattr(self, "_sedang_menutup", False):
+            event.ignore()
+            return
+        if workers.jumlah_aktif() > 0:
+            self._sedang_menutup = True
+            self.setEnabled(False)
+            self.setWindowTitle(f"{config.APP_NAME} — Menutup...")
+            workers.batalkan_semua()
+
+            loop = QEventLoop(self)
+            timer_cek = QTimer(self)
+            timer_batas = QTimer(self)
+            timer_batas.setSingleShot(True)
+            lewat_batas = [False]
+
+            def _periksa_selesai():
+                if workers.jumlah_aktif() == 0:
+                    loop.quit()
+
+            def _habis_waktu():
+                lewat_batas[0] = True
+                loop.quit()
+
+            timer_cek.timeout.connect(_periksa_selesai)
+            timer_batas.timeout.connect(_habis_waktu)
+            timer_cek.start(15)
+            timer_batas.start(3000)
+            _periksa_selesai()
+            if workers.jumlah_aktif() > 0:
+                loop.exec()
+            timer_cek.stop()
+            timer_batas.stop()
+
+            if lewat_batas[0] and workers.jumlah_aktif() > 0:
+                penanganan_error.laporkan(
+                    TimeoutError(
+                        f"Penutupan aplikasi melewati batas waktu; masih ada {workers.jumlah_aktif()} worker aktif."
+                    ),
+                    "closeEvent",
+                )
+            else:
+                QThreadPool.globalInstance().waitForDone(50)
+            self._sedang_menutup = False
+
         self.simpan_ukuran_jendela()
         super().closeEvent(event)
 
@@ -177,11 +234,38 @@ if __name__ == "__main__":
     penanganan_error.pasang_penanganan_global(app)
     load_fonts()
     app.setStyleSheet(styles.APP_STYLE)
-    siapkan_penyimpanan()
-    window = MainWindow()
+
+    layar_awal = QSplashScreen(_bidang_splash())
+    layar_awal.show()
+    app.setQuitOnLastWindowClosed(False)
+    status_app = {"jendela": None, "kode_keluar": 0}
+
+    def _tampil_kemajuan(teks):
+        layar_awal.showMessage(teks, Qt.AlignmentFlag.AlignCenter, Qt.GlobalColor.darkGreen)
+
+    def _buka_jendela_utama():
+        app.setQuitOnLastWindowClosed(True)
+        jendela = MainWindow()
+        status_app["jendela"] = jendela
+        layar_awal.finish(jendela)
+        if settings_store.ambil("jendela_maksimal"):
+            jendela.showMaximized()
+        else:
+            jendela.show()
+
+    def _gagal_startup(pesan):
+        layar_awal.close()
+        app.setQuitOnLastWindowClosed(True)
+        QMessageBox.critical(None, config.APP_NAME, f"Gagal menyiapkan penyimpanan:\n{pesan}")
+        status_app["kode_keluar"] = 1
+        app.exit(1)
+
+    _startup_ref = workers.jalankan_startup(
+        siapkan_penyimpanan,
+        saat_kemajuan=_tampil_kemajuan,
+        saat_selesai=_buka_jendela_utama,
+        saat_galat=_gagal_startup,
+    )
     app.aboutToQuit.connect(workers.tunggu_selesai)   # pengaman kedua: keluar lewat Cmd+Q / app.quit() juga menunggu worker
-    if settings_store.ambil("jendela_maksimal"):
-        window.showMaximized()
-    else:
-        window.show()
-    sys.exit(app.exec())
+    kode_keluar = app.exec()
+    sys.exit(kode_keluar or status_app["kode_keluar"])

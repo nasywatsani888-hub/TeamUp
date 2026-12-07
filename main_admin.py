@@ -17,8 +17,8 @@ except ImportError:
     pass
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QApplication, QMainWindow, QDialog, QStackedWidget
+from PySide6.QtGui import QFontDatabase, QPixmap
+from PySide6.QtWidgets import QApplication, QMainWindow, QDialog, QMessageBox, QSplashScreen, QStackedWidget
 
 import config
 import styles
@@ -27,6 +27,7 @@ import disk_cache
 import file_storage
 import helpers
 import settings_store
+import workers
 import penanganan_error
 from database import repository
 from views.admin_login_page import AdminLoginPage
@@ -48,14 +49,29 @@ def load_fonts():
                 QFontDatabase.addApplicationFont(os.path.join(fonts_dir, filename))
 
 
-def siapkan_penyimpanan():
+def siapkan_penyimpanan(lapor=None):
     """Pertemuan 11 — persiapan penyimpanan lokal, cache, migrasi, dan konfigurasi."""
+    def _lapor(teks):
+        if lapor is not None:
+            lapor(teks)
+
+    _lapor("Menyiapkan folder data...")
     file_storage.siapkan_folder()
+    _lapor("Membersihkan cache...")
     disk_cache.bersihkan()
+    _lapor("Memuat data...")
     data_store.inisialisasi_data_store()
+    _lapor("Mengamankan data kontak...")
     repository.amankan_kontak_lama()
     if settings_store.ambil("ingat_email"):
         data_store.remembered_email = settings_store.ambil("email_terakhir")
+
+
+def _bidang_splash():
+    """Kanvas polos untuk layar splash saat startup panel admin."""
+    bidang = QPixmap(380, 110)
+    bidang.fill(Qt.GlobalColor.white)
+    return bidang
 
 
 class AdminMainWindow(QMainWindow):
@@ -188,18 +204,44 @@ def main():
     penanganan_error.pasang_penanganan_global(app)
     load_fonts()
     app.setStyleSheet(styles.APP_STYLE)
-    siapkan_penyimpanan()
 
-    # Pisahkan log agar tidak bentrok dengan aplikasi pengguna di Windows
-    admin_log_path = os.path.join(penanganan_error.folder_log(), "teamup_admin.log")
-    penanganan_error.setup_logging(log_file=admin_log_path)
+    layar_awal = QSplashScreen(_bidang_splash())
+    layar_awal.show()
+    app.setQuitOnLastWindowClosed(False)
+    status_app = {"jendela": None, "kode_keluar": 0}
 
-    window = AdminMainWindow()
-    if settings_store.ambil("admin_jendela_maksimal"):
-        window.showMaximized()
-    else:
-        window.show()
-    sys.exit(app.exec())
+    def _tampil_kemajuan(teks):
+        layar_awal.showMessage(teks, Qt.AlignmentFlag.AlignCenter, Qt.GlobalColor.darkGreen)
+
+    def _buka_panel_admin():
+        app.setQuitOnLastWindowClosed(True)
+        # Pisahkan log agar tidak bentrok dengan aplikasi pengguna di Windows
+        admin_log_path = os.path.join(penanganan_error.folder_log(), "teamup_admin.log")
+        penanganan_error.setup_logging(log_file=admin_log_path)
+
+        window = AdminMainWindow()
+        status_app["jendela"] = window
+        layar_awal.finish(window)
+        if settings_store.ambil("admin_jendela_maksimal"):
+            window.showMaximized()
+        else:
+            window.show()
+
+    def _gagal_startup(pesan):
+        layar_awal.close()
+        app.setQuitOnLastWindowClosed(True)
+        QMessageBox.critical(None, config.APP_NAME, f"Gagal menyiapkan penyimpanan:\n{pesan}")
+        status_app["kode_keluar"] = 1
+        app.exit(1)
+
+    _startup_ref = workers.jalankan_startup(
+        siapkan_penyimpanan,
+        saat_kemajuan=_tampil_kemajuan,
+        saat_selesai=_buka_panel_admin,
+        saat_galat=_gagal_startup,
+    )
+    kode_keluar = app.exec()
+    sys.exit(kode_keluar or status_app["kode_keluar"])
 
 
 if __name__ == "__main__":
