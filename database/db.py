@@ -11,10 +11,10 @@
 #     untuk memulihkan database rusak/0-byte/stuck WAL lock ke .corrupt.bak secara aman tanpa crash.
 import itertools
 import os
-import re
 import shutil
 import sqlite3
 import time
+import unicodedata
 from contextlib import contextmanager
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -94,6 +94,48 @@ def periksa_integritas(conn):
         if any(kata in pesan for kata in ("malformed", "corrupt", "not a database")):
             return "corrupt"
         raise
+
+
+def _kolom_tabel(conn, nama_tabel):
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({nama_tabel});")}
+
+
+def _migrasikan_skema_in_place(conn, schema_sql):
+    """Migrasikan database versi lama ke SKEMA_VERSI tanpa menghapus data pengguna yang sudah ada."""
+    tabel_ada = {
+        row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
+        )
+    }
+    for tbl in ("users", "lomba", "postingan", "notifikasi"):
+        if tbl in tabel_ada and "remark" not in _kolom_tabel(conn, tbl):
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN remark TEXT NOT NULL DEFAULT '';")
+
+    if "lomba" in tabel_ada:
+        kol_lomba = _kolom_tabel(conn, "lomba")
+        if "judul_norm" not in kol_lomba:
+            conn.execute("ALTER TABLE lomba ADD COLUMN judul_norm TEXT NOT NULL DEFAULT '';")
+        if "penyelenggara_norm" not in kol_lomba:
+            conn.execute("ALTER TABLE lomba ADD COLUMN penyelenggara_norm TEXT NOT NULL DEFAULT '';")
+        baris_kosong = list(conn.execute(
+            "SELECT id, judul, penyelenggara FROM lomba WHERE judul_norm = '' OR penyelenggara_norm = ''"
+        ))
+        if baris_kosong:
+            pembaruan = [
+                (
+                    unicodedata.normalize("NFKC", str(r["judul"] or "")).strip().casefold(),
+                    unicodedata.normalize("NFKC", str(r["penyelenggara"] or "")).strip().casefold(),
+                    r["id"],
+                )
+                for r in baris_kosong
+            ]
+            conn.executemany(
+                "UPDATE lomba SET judul_norm = ?, penyelenggara_norm = ? WHERE id = ?",
+                pembaruan,
+            )
+
+    conn.executescript(schema_sql)
+    conn.execute(f"PRAGMA user_version = {SKEMA_VERSI};")
 
 
 def init_db():
@@ -193,7 +235,7 @@ def init_db():
 
     if ada_tabel and versi < SKEMA_VERSI:
         backup_path = f"{DB_PATH}.v{versi}.bak"
-        # [Bug #008]: Gunakan PRAGMA wal_checkpoint dan backup API resmi SQLite untuk menjamin konsistensi
+        # [Bug #008]: Gunakan PRAGMA wal_checkpoint dan backup API resmi SQLite sebelum migrasi in-place
         with koneksi() as conn:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
             backup_conn = sqlite3.connect(backup_path)
@@ -201,20 +243,14 @@ def init_db():
                 conn.backup(backup_conn)
             finally:
                 backup_conn.close()
-
-        # Bersihkan file lama setelah dicadangkan dengan aman
-        for akhiran in ("", "-wal", "-shm"):
-            berkas = DB_PATH + akhiran
-            if os.path.exists(berkas):
-                try:
-                    os.remove(berkas)
-                except OSError:
-                    pass
-        hasil = "dimigrasi"
+            _migrasikan_skema_in_place(conn, schema_sql)
+        _jalur_terverifikasi[abs_db] = _sidik_jari_db(DB_PATH)
+        return "dimigrasi"
 
     with koneksi() as conn:
         conn.executescript(schema_sql)
         conn.execute(f"PRAGMA user_version = {SKEMA_VERSI};")
+    _jalur_terverifikasi[abs_db] = _sidik_jari_db(DB_PATH)
     return hasil
 
 
@@ -300,40 +336,100 @@ def query_one(sql, params=()):
         return dict(row) if row else None
 
 
+def _lewati_literal_atau_identifier(s, i, kutip_tutup):
+    """Lewati literal '...' atau identifier kutip \"...\" / `...` termasuk karakter ganda sebagai escape."""
+    n = len(s)
+    i += 1
+    while i < n:
+        if s[i] == kutip_tutup:
+            if i + 1 < n and s[i + 1] == kutip_tutup:
+                i += 2
+                continue
+            return i + 1
+        i += 1
+    return n
+
+
 def _jenis_perintah_sql(sql):
-    """Deteksi jenis perintah DML utama (INSERT/UPDATE/DELETE) meski didahului komentar atau klausa WITH."""
-    bersih = re.sub(r"/\*.*?\*/", " ", sql or "", flags=re.DOTALL)
-    bersih = re.sub(r"--[^\r\n]*", " ", bersih).strip()
-    if not bersih:
-        return ""
-    kata_pertama = bersih.split(None, 1)[0].upper()
-    if kata_pertama == "WITH":
-        # Cari kata kunci statement utama pada kedalaman kurung 0 setelah definisi CTE
-        kedalaman = 0
-        dalam_petik = False
-        i = 0
-        n = len(bersih)
-        while i < n:
-            ch = bersih[i]
-            if ch == "'":
-                dalam_petik = not dalam_petik
-            elif not dalam_petik:
-                if ch == "(":
-                    kedalaman += 1
-                elif ch == ")" and kedalaman > 0:
-                    kedalaman -= 1
-                elif kedalaman == 0 and ch.isalpha():
-                    j = i
-                    while j < n and (bersih[j].isalnum() or bersih[j] == "_"):
-                        j += 1
-                    kata = bersih[i:j].upper()
-                    if kata in ("INSERT", "UPDATE", "DELETE", "SELECT", "REPLACE"):
-                        return kata
-                    i = j
-                    continue
+    """Deteksi jenis perintah DML utama (INSERT/UPDATE/DELETE) dengan tokenizer SQLite-aware.
+    Melewati komentar (-- dan /*...*/), string literal, identifier bertanda kutip, dan definisi CTE WITH."""
+    s = sql or ""
+    n = len(s)
+    i = 0
+    kedalaman = 0
+    mode_with = False
+    harapkan_nama_cte = False
+    tutup_cte = False
+
+    while i < n:
+        ch = s[i]
+        if ch.isspace():
             i += 1
-        return "WITH"
-    return kata_pertama
+            continue
+        if ch == "-" and i + 1 < n and s[i + 1] == "-":
+            baris_baru = s.find("\n", i + 2)
+            i = n if baris_baru == -1 else baris_baru + 1
+            continue
+        if ch == "/" and i + 1 < n and s[i + 1] == "*":
+            tutup = s.find("*/", i + 2)
+            i = n if tutup == -1 else tutup + 2
+            continue
+        if ch in ("'", '"', "`"):
+            i = _lewati_literal_atau_identifier(s, i, ch)
+            if kedalaman == 0 and mode_with and harapkan_nama_cte:
+                harapkan_nama_cte = False
+            continue
+        if ch == "[":
+            tutup = s.find("]", i + 1)
+            i = n if tutup == -1 else tutup + 1
+            if kedalaman == 0 and mode_with and harapkan_nama_cte:
+                harapkan_nama_cte = False
+            continue
+        if ch == "(":
+            kedalaman += 1
+            i += 1
+            continue
+        if ch == ")":
+            if kedalaman > 0:
+                kedalaman -= 1
+                if kedalaman == 0 and mode_with:
+                    tutup_cte = True
+            i += 1
+            continue
+        if ch == ",":
+            if kedalaman == 0 and mode_with and tutup_cte:
+                harapkan_nama_cte = True
+                tutup_cte = False
+            i += 1
+            continue
+
+        if ch.isalpha() or ch == "_":
+            j = i + 1
+            while j < n and (s[j].isalnum() or s[j] == "_"):
+                j += 1
+            kata = s[i:j].upper()
+            i = j
+
+            if not mode_with:
+                if kata == "WITH":
+                    mode_with = True
+                    harapkan_nama_cte = True
+                    continue
+                return kata
+
+            if kedalaman == 0:
+                if harapkan_nama_cte:
+                    if kata == "RECURSIVE":
+                        continue
+                    harapkan_nama_cte = False
+                    continue
+                if tutup_cte and kata in ("INSERT", "UPDATE", "DELETE", "SELECT", "REPLACE"):
+                    return kata
+            continue
+
+        i += 1
+
+    return "WITH" if mode_with else ""
 
 
 def execute_commit(sql, params=(), kembalikan="auto"):

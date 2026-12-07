@@ -63,6 +63,15 @@ def _validasi_cursor_id(cursor_id):
         return int(cursor_id)
     except (TypeError, ValueError) as exc:
         raise DataTidakValid(f"Nilai cursor_id tidak valid: {cursor_id}") from exc
+
+
+def _validasi_cursor_waktu(cursor_waktu):
+    """Validasi dan normalisasi cursor timestamp ke format kanonik FORMAT_WAKTU."""
+    try:
+        dt = datetime.fromisoformat(str(cursor_waktu).strip())
+        return dt.strftime(FORMAT_WAKTU)
+    except (TypeError, ValueError) as exc:
+        raise DataTidakValid(f"Format cursor_dibuat_pada tidak valid: {cursor_waktu}") from exc
 KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen")
 
 
@@ -323,10 +332,11 @@ def muat_lomba(limit=DEFAULT_LIMIT, offset=0, cursor_id=None):
 
 
 @_bungkus
-def tambah_lomba_dilihat(lomba_id):
+def tambah_lomba_dilihat(lomba_id, delta=1):
     """Menaikkan counter dilihat pada kompetisi saat detail lomba dibuka."""
+    nilai = max(1, int(delta or 1))
     with db.koneksi() as c:
-        c.execute("UPDATE lomba SET dilihat = dilihat + 1 WHERE id = ?", (lomba_id,))
+        c.execute("UPDATE lomba SET dilihat = dilihat + ? WHERE id = ?", (nilai, lomba_id))
 
 
 # ================================================================== POSTINGAN
@@ -398,6 +408,7 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
         return []
     off = _validasi_offset(offset) if not pakai_cursor else 0
     cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
+    cwaktu = _validasi_cursor_waktu(cursor_dibuat_pada) if pakai_cursor else None
 
     with db.koneksi() as c:
         sql = "SELECT p.*, u.email AS pemilik FROM postingan p JOIN users u ON u.id = p.user_id"
@@ -411,7 +422,7 @@ def muat_postingan(email_pemilik=None, status=None, limit=DEFAULT_LIMIT, offset=
             params.append(status)
         if pakai_cursor:
             kondisi.append("(p.dibuat_pada < ? OR (p.dibuat_pada = ? AND p.id < ?))")
-            params.extend([cursor_dibuat_pada, cursor_dibuat_pada, cid])
+            params.extend([cwaktu, cwaktu, cid])
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY p.dibuat_pada DESC, p.id DESC"
@@ -587,6 +598,7 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_
         return []
     off = _validasi_offset(offset) if not pakai_cursor else 0
     cid = _validasi_cursor_id(cursor_id) if pakai_cursor else None
+    cwaktu = _validasi_cursor_waktu(cursor_dibuat_pada) if pakai_cursor else None
 
     sekarang = _sekarang()
     with db.koneksi() as c:
@@ -601,7 +613,7 @@ def muat_notifikasi(email_pemilik=None, hanya_belum_dibaca=False, limit=DEFAULT_
             kondisi.append("n.dibaca = 0")
         if pakai_cursor:
             kondisi.append("(n.dibuat_pada < ? OR (n.dibuat_pada = ? AND n.id < ?))")
-            params.extend([cursor_dibuat_pada, cursor_dibuat_pada, cid])
+            params.extend([cwaktu, cwaktu, cid])
         if kondisi:
             sql += " WHERE " + " AND ".join(kondisi)
         sql += " ORDER BY n.dibuat_pada DESC, n.id DESC"
