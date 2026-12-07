@@ -24,6 +24,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+POSTER_PDF = os.path.join(tempfile.gettempdir(), "poster.pdf")   # path contoh (file tidak dibuat)
+
 TEMP = tempfile.mkdtemp(prefix="teamup_unit_")
 os.environ["TEAMUP_DATA"] = os.path.join(TEMP, "data")
 os.environ["TEAMUP_DB"] = os.path.join(TEMP, "teamup.db")
@@ -151,7 +153,7 @@ class TestDropZone(DasarTes):
         return peristiwa
 
     def test_tarik_file_masuk_menandai_hover(self):
-        self.mime.setUrls([QUrl.fromLocalFile("/tmp/poster.pdf")])
+        self.mime.setUrls([QUrl.fromLocalFile(POSTER_PDF)])
         peristiwa = self.kirim_drag_masuk()
         self.assertTrue(peristiwa.isAccepted())
         self.assertTrue(self.hover())
@@ -162,18 +164,18 @@ class TestDropZone(DasarTes):
         self.assertFalse(self.hover())
 
     def test_tarik_keluar_menghapus_hover(self):
-        self.mime.setUrls([QUrl.fromLocalFile("/tmp/poster.pdf")])
+        self.mime.setUrls([QUrl.fromLocalFile(POSTER_PDF)])
         self.kirim_drag_masuk()
         APP.sendEvent(self.zone, QDragLeaveEvent())
         self.assertFalse(self.hover())
 
     def test_jatuhkan_file_memancarkan_file_chosen(self):
         rekam = Rekam(self.zone.file_chosen)
-        self.mime.setUrls([QUrl.fromLocalFile("/tmp/poster.pdf")])
+        self.mime.setUrls([QUrl.fromLocalFile(POSTER_PDF)])
         peristiwa = QDropEvent(QPointF(5, 5), Qt.DropAction.CopyAction, self.mime,
                                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
         self.zone.dropEvent(peristiwa)                # Qt hanya mengirim Drop lewat sendEvent saat ada drag sungguhan
-        self.assertEqual(rekam.hasil, [("/tmp/poster.pdf",)])
+        self.assertEqual(rekam.hasil, [(POSTER_PDF,)])
         self.assertFalse(self.hover())
 
     def test_jatuhkan_tanpa_url_tidak_memancarkan_apa_apa(self):
