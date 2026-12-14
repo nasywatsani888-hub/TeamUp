@@ -59,6 +59,13 @@ class FilterPopup(QFrame):
         self.reset_button.clicked.connect(self.handle_reset)
         self.apply_button.clicked.connect(self.handle_apply)
 
+    def mousePressEvent(self, event):
+        # Klik di luar popup (termasuk di tombol dropdown) hanya menutup, tidak membukanya lagi.
+        # Atribut ini dipasang di SETIAP klik karena Qt menghapusnya setelah sekali dipakai.
+        if not self.rect().contains(event.position().toPoint()):
+            self.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay, True)
+        super().mousePressEvent(event)
+
     def handle_toggled(self, checkbox, checked):
         if self.single and checked:
             for other in self.checkboxes:
@@ -128,6 +135,7 @@ class FilterBar(QWidget):
     # ---------- Listener (slot) ----------
     def open_popup(self, popup, button, selected):
         popup.set_selected(selected)
+        popup.adjustSize()   # tanpa ini lebar belum benar saat pertama dibuka, posisinya melenceng
         # Rata kanan dengan tombol, tepat di bawahnya
         popup.move(button.mapToGlobal(QPoint(button.width() - popup.width(), button.height() + 6)))
         popup.show()

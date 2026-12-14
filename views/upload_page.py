@@ -73,6 +73,10 @@ class PostItem(QFrame):
         elif status == "Ditolak":
             label.setText("Ditolak: " + post["alasan_singkat"])
             label.setStyleSheet("font-size: 11px; color: #D32F2F;")
+        elif status == "Ditarik":
+            alasan = post.get("alasan_singkat") or post.get("catatan_admin") or "ditarik oleh admin"
+            label.setText("Ditarik: " + alasan)
+            label.setStyleSheet("font-size: 11px; color: #475569;")
         elif status == "Ditangguhkan":
             label.setText(f"Diunggah {format_hari(post['diunggah_hari_lalu'])}  •  sedang ditinjau admin")
             label.setStyleSheet("font-size: 11px; color: #1F2937;")

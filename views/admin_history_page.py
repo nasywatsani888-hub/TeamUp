@@ -46,7 +46,7 @@ class AdminHistoryPage(QWidget):
         content_layout.setSpacing(16)
 
         # Header Halaman
-        self.lbl_title = QLabel("Antrian Verifikasi")
+        self.lbl_title = QLabel("Riwayat Verifikasi")
         self.lbl_title.setStyleSheet("font-size: 26px; font-weight: 800; color: #0A3981; background: transparent;")
         content_layout.addWidget(self.lbl_title)
 
@@ -55,12 +55,12 @@ class AdminHistoryPage(QWidget):
         content_layout.addWidget(self.lbl_subtitle)
         content_layout.addSpacing(6)
 
-        # Baris Tab Filter Kapsul (Semua, Ditangguhkan, Disetujui, Revisi, Ditolak)
+        # Baris Tab Filter Kapsul (Semua, Ditangguhkan, Disetujui, Revisi, Ditolak, Ditarik)
         self.filter_row = QHBoxLayout()
         self.filter_row.setSpacing(10)
         self.filter_buttons = {}
 
-        for filter_name in ["Semua", "Ditangguhkan", "Disetujui", "Revisi", "Ditolak"]:
+        for filter_name in ["Semua", "Ditangguhkan", "Disetujui", "Revisi", "Ditolak", "Ditarik"]:
             btn = QPushButton(f"{filter_name} (0)")
             btn.setMinimumHeight(34)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -101,7 +101,7 @@ class AdminHistoryPage(QWidget):
     def refresh_data(self):
         # Ambil semua data postingan dari database
         all_items = []
-        counts = {"Semua": 0, "Ditangguhkan": 0, "Disetujui": 0, "Revisi": 0, "Ditolak": 0}
+        counts = {"Semua": 0, "Ditangguhkan": 0, "Disetujui": 0, "Revisi": 0, "Ditolak": 0, "Ditarik": 0}
         try:
             with db.koneksi() as conn:
                 cur = conn.cursor()
@@ -217,7 +217,7 @@ QFrame {
 
         layout.addLayout(meta_layout, 1)
 
-        # 3. Badge Status / Tombol
+        # 3. Badge Status + Tombol Aksi
         status = post.get("status", "Ditangguhkan")
         if status == "Ditangguhkan":
             btn_tinjau = QPushButton("Tinjau")
@@ -249,8 +249,29 @@ QPushButton:hover {
                 badge.setStyleSheet("border: 1.5px solid #FEBE20; border-radius: 18px; color: #D97706; font-weight: bold; font-size: 13px; background: white;")
             elif status == "Ditolak":
                 badge.setStyleSheet("border: 1.5px solid #FE0003; border-radius: 18px; color: #DC2626; font-weight: bold; font-size: 13px; background: white;")
+            elif status == "Ditarik":
+                badge.setStyleSheet("border: 1.5px solid #94A3B8; border-radius: 18px; color: #475569; font-weight: bold; font-size: 13px; background: #F8FAFC;")
             else:
                 badge.setStyleSheet("border: 1px solid #CBD5E1; border-radius: 18px; color: #64748B; font-size: 13px; background: white;")
             layout.addWidget(badge)
+
+            btn_detail = QPushButton("Detail")
+            btn_detail.setMinimumSize(88, 36)
+            btn_detail.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_detail.setStyleSheet("""
+QPushButton {
+    background-color: #FFFFFF;
+    border: 1.5px solid #006699;
+    border-radius: 18px;
+    color: #006699;
+    font-size: 13px;
+    font-weight: bold;
+}
+QPushButton:hover {
+    background-color: #F0F9FF;
+}
+""")
+            btn_detail.clicked.connect(lambda checked=False, p=post: self.tinjau_clicked.emit(p))
+            layout.addWidget(btn_detail)
 
         return card

@@ -3,9 +3,10 @@ import os
 from datetime import datetime
 from PySide6.QtCore import Qt, Signal, QUrl
 from PySide6.QtGui import QColor, QPixmap, QPainter, QPainterPath, QPen, QDesktopServices
-from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, 
-                               QLabel, QPushButton, QFrame, QDialog)
+from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout,
+                               QLabel, QPushButton, QFrame, QDialog, QScrollArea, QTextEdit)
 import config
+import helpers
 import penanganan_error
 import data_store
 import file_storage
@@ -135,38 +136,68 @@ class AdminReviewDetailPage(QWidget):
         self.sidebar.bantuan_clicked.connect(self.bantuan_clicked.emit)
         root_layout.addWidget(self.sidebar)
 
-        # 2. Konten Utama (Kanan)
+        # 2. Konten Utama (Kanan) dibungkus QScrollArea agar aman untuk teks panjang
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { border: none; background-color: #FFFFFF; }")
+
         content_area = QWidget()
         content_area.setStyleSheet("background-color: #FFFFFF;")
         content_layout = QVBoxLayout(content_area)
         content_layout.setContentsMargins(36, 28, 36, 28)
-        content_layout.setSpacing(18)
+        content_layout.setSpacing(16)
 
-        # Tombol Kembali
-        btn_back = QPushButton("← Kembali ke Antrian")
-        btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_back.setStyleSheet("""
+        # Tombol Kembali + Badge Status
+        top_row = QHBoxLayout()
+        self.btn_back = QPushButton("← Kembali ke Antrian")
+        self.btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_back.setStyleSheet("""
 QPushButton {
     background: transparent; color: #0284C7; font-size: 13px; font-weight: bold; border: none; text-align: left;
 }
 QPushButton:hover { text-decoration: underline; color: #0369A1; }
 """)
-        btn_back.clicked.connect(self.back_clicked.emit)
-        content_layout.addWidget(btn_back)
+        self.btn_back.clicked.connect(self.back_clicked.emit)
+        top_row.addWidget(self.btn_back)
+        top_row.addStretch()
+        self.lbl_status_badge = QLabel("")
+        self.lbl_status_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_status_badge.setMinimumWidth(110)
+        top_row.addWidget(self.lbl_status_badge)
+        content_layout.addLayout(top_row)
 
         # Judul & Meta Lomba
         self.lbl_judul = QLabel("Lomba UI/UX Nasional 2026")
+        self.lbl_judul.setWordWrap(True)
         self.lbl_judul.setStyleSheet("font-size: 26px; font-weight: 800; color: #0A3981; background: transparent;")
         content_layout.addWidget(self.lbl_judul)
 
         self.lbl_meta = QLabel("Diajukan oleh Rangga Saputra   •   2 jam lalu")
         self.lbl_meta.setStyleSheet("font-size: 13px; color: #475569; background: transparent;")
         content_layout.addWidget(self.lbl_meta)
-        content_layout.addSpacing(6)
 
-        # Detail Isian Lomba (Kategori, Deadline, Deskripsi)
+        # Box Catatan Admin / Alasan (untuk status Revisi / Ditolak / Ditarik)
+        self.catatan_box = QFrame()
+        self.catatan_box.setStyleSheet("QFrame { background-color: #FEF2F2; border: 1px solid #FCA5A5; border-radius: 8px; }")
+        c_lay = QVBoxLayout(self.catatan_box)
+        c_lay.setContentsMargins(14, 10, 14, 10)
+        c_lay.setSpacing(4)
+        self.lbl_catatan_title = QLabel("Catatan Admin")
+        self.lbl_catatan_title.setStyleSheet("font-size: 12px; font-weight: bold; color: #B91C1C; border: none; background: transparent;")
+        self.lbl_catatan_body = QLabel("")
+        self.lbl_catatan_body.setWordWrap(True)
+        self.lbl_catatan_body.setStyleSheet("font-size: 13px; color: #334155; border: none; background: transparent;")
+        c_lay.addWidget(self.lbl_catatan_title)
+        c_lay.addWidget(self.lbl_catatan_body)
+        self.catatan_box.hide()
+        content_layout.addWidget(self.catatan_box)
+        content_layout.addSpacing(4)
+
+        # Detail Isian Lomba (Kategori, Tanggal, Deadline, Deskripsi, Syarat & Ketentuan)
         detail_box = QVBoxLayout()
-        detail_box.setSpacing(14)
+        detail_box.setSpacing(10)
 
         # Kategori
         lbl_kat_head = QLabel("Kategori")
@@ -174,32 +205,72 @@ QPushButton:hover { text-decoration: underline; color: #0369A1; }
         detail_box.addWidget(lbl_kat_head)
 
         self.lbl_kategori = QLabel("UI/UX Design")
+        self.lbl_kategori.setWordWrap(True)
         self.lbl_kategori.setStyleSheet("font-size: 15px; font-weight: 800; color: #0A3981; background: transparent;")
         detail_box.addWidget(self.lbl_kategori)
 
-        # Deadline
+        # Tanggal Lomba & Deadline daftar sejajar
+        dates_row = QHBoxLayout()
+        dates_row.setSpacing(36)
+        col_tgl = QVBoxLayout()
+        col_tgl.setSpacing(2)
+        lbl_tgl_head = QLabel("Tanggal lomba")
+        lbl_tgl_head.setStyleSheet("font-size: 13px; color: #1E293B; font-weight: 600; background: transparent;")
+        self.lbl_tanggal = QLabel("-")
+        self.lbl_tanggal.setStyleSheet("font-size: 15px; font-weight: 800; color: #0A3981; background: transparent;")
+        col_tgl.addWidget(lbl_tgl_head)
+        col_tgl.addWidget(self.lbl_tanggal)
+        dates_row.addLayout(col_tgl)
+
+        col_dl = QVBoxLayout()
+        col_dl.setSpacing(2)
         lbl_dl_head = QLabel("Deadline daftar")
         lbl_dl_head.setStyleSheet("font-size: 13px; color: #1E293B; font-weight: 600; background: transparent;")
-        detail_box.addWidget(lbl_dl_head)
-
         self.lbl_deadline = QLabel("5 Oktober 2026")
         self.lbl_deadline.setStyleSheet("font-size: 15px; font-weight: 800; color: #0A3981; background: transparent;")
-        detail_box.addWidget(self.lbl_deadline)
+        col_dl.addWidget(lbl_dl_head)
+        col_dl.addWidget(self.lbl_deadline)
+        dates_row.addLayout(col_dl)
+        dates_row.addStretch()
+        detail_box.addLayout(dates_row)
 
-        # Deskripsi
+        # Deskripsi (scrollable, mempertahankan format teks persis seperti input)
         lbl_desk_head = QLabel("Deskripsi")
         lbl_desk_head.setStyleSheet("font-size: 13px; color: #1E293B; font-weight: 600; background: transparent;")
         detail_box.addWidget(lbl_desk_head)
 
-        self.lbl_deskripsi = QLabel("Kompetisi merancang UI/UX aplikasi untuk mahasiswa se-Indonesia, diselenggarakan oleh HIMTI-ITB.")
-        self.lbl_deskripsi.setWordWrap(True)
-        self.lbl_deskripsi.setStyleSheet("font-size: 14px; font-weight: 700; color: #0A3981; background: transparent; line-height: 140%;")
-        detail_box.addWidget(self.lbl_deskripsi)
+        self.txt_deskripsi = QTextEdit()
+        self.txt_deskripsi.setReadOnly(True)
+        self.txt_deskripsi.setMinimumHeight(120)
+        self.txt_deskripsi.setMaximumHeight(220)
+        self.txt_deskripsi.setStyleSheet("""
+QTextEdit {
+    background-color: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
+    color: #0F172A;
+}
+""")
+        detail_box.addWidget(self.txt_deskripsi)
+
+        # Syarat & Ketentuan
+        lbl_syarat_head = QLabel("Syarat & Ketentuan")
+        lbl_syarat_head.setStyleSheet("font-size: 13px; color: #1E293B; font-weight: 600; background: transparent;")
+        detail_box.addWidget(lbl_syarat_head)
+
+        self.txt_syarat = QTextEdit()
+        self.txt_syarat.setReadOnly(True)
+        self.txt_syarat.setMinimumHeight(80)
+        self.txt_syarat.setMaximumHeight(160)
+        self.txt_syarat.setStyleSheet(self.txt_deskripsi.styleSheet())
+        detail_box.addWidget(self.txt_syarat)
 
         content_layout.addLayout(detail_box)
-        content_layout.addSpacing(10)
+        content_layout.addSpacing(6)
 
-        # Bagian Berkas Lampiran (Poster Lomba & Surat Resmi)
+        # Bagian Berkas Lampiran (Poster Lomba & Dokumen Pendukung)
         attach_row = QHBoxLayout()
         attach_row.setSpacing(16)
 
@@ -228,7 +299,7 @@ QFrame:hover {
         self.box_poster.mousePressEvent = lambda e: self._buka_pratinjau_poster()
         attach_row.addWidget(self.box_poster)
 
-        # Box 2: Surat Resmi
+        # Box 2: Dokumen Pendukung
         self.box_doc = QFrame()
         self.box_doc.setMinimumHeight(95)
         self.box_doc.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -247,7 +318,7 @@ QFrame:hover {
         b_d_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         b_d_layout.setSpacing(6)
         b_d_layout.addWidget(make_pdf_icon(32), alignment=Qt.AlignmentFlag.AlignCenter)
-        lbl_d_text = QLabel("Surat Resmi")
+        lbl_d_text = QLabel("Dokumen Pendukung")
         lbl_d_text.setStyleSheet("font-size: 12px; font-weight: 600; color: #334155; border: none; background: transparent;")
         b_d_layout.addWidget(lbl_d_text, alignment=Qt.AlignmentFlag.AlignCenter)
         self.box_doc.mousePressEvent = lambda e: self._buka_surat_resmi()
@@ -256,63 +327,92 @@ QFrame:hover {
         content_layout.addLayout(attach_row)
         content_layout.addStretch()
 
-        # 3 Tombol Aksi Verifikasi (Setujui, Minta revisi, Tolak)
+        # Tombol Aksi Verifikasi (Setujui, Minta revisi, Tolak) & Tarik Kembali Lomba
         action_row = QHBoxLayout()
         action_row.setSpacing(16)
 
-        # Tombol Setujui (Hijau)
-        btn_setujui = QPushButton("Setujui")
-        btn_setujui.setMinimumHeight(42)
-        btn_setujui.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_setujui.setStyleSheet("""
+        self.btn_setujui = QPushButton("Setujui")
+        self.btn_setujui.setMinimumHeight(42)
+        self.btn_setujui.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_setujui.setStyleSheet("""
 QPushButton {
     background-color: #2E9D53; color: white; font-size: 14px; font-weight: bold;
     border-radius: 10px; border: none;
 }
 QPushButton:hover { background-color: #238644; }
 """)
-        btn_setujui.clicked.connect(self._handle_setujui)
-        action_row.addWidget(btn_setujui)
+        self.btn_setujui.clicked.connect(self._handle_setujui)
+        action_row.addWidget(self.btn_setujui)
 
-        # Tombol Minta Revisi (Kuning / Oranye)
-        btn_revisi = QPushButton("Minta revisi")
-        btn_revisi.setMinimumHeight(42)
-        btn_revisi.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_revisi.setStyleSheet("""
+        self.btn_revisi = QPushButton("Minta revisi")
+        self.btn_revisi.setMinimumHeight(42)
+        self.btn_revisi.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_revisi.setStyleSheet("""
 QPushButton {
     background-color: #F59E0B; color: white; font-size: 14px; font-weight: bold;
     border-radius: 10px; border: none;
 }
 QPushButton:hover { background-color: #D97706; }
 """)
-        btn_revisi.clicked.connect(self._handle_revisi)
-        action_row.addWidget(btn_revisi)
+        self.btn_revisi.clicked.connect(self._handle_revisi)
+        action_row.addWidget(self.btn_revisi)
 
-        # Tombol Tolak (Merah)
-        btn_tolak = QPushButton("Tolak")
-        btn_tolak.setMinimumHeight(42)
-        btn_tolak.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_tolak.setStyleSheet("""
+        self.btn_tolak = QPushButton("Tolak")
+        self.btn_tolak.setMinimumHeight(42)
+        self.btn_tolak.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_tolak.setStyleSheet("""
 QPushButton {
     background-color: #DC2626; color: white; font-size: 14px; font-weight: bold;
     border-radius: 10px; border: none;
 }
 QPushButton:hover { background-color: #B91C1C; }
 """)
-        btn_tolak.clicked.connect(self._handle_tolak)
-        action_row.addWidget(btn_tolak)
+        self.btn_tolak.clicked.connect(self._handle_tolak)
+        action_row.addWidget(self.btn_tolak)
+
+        self.btn_tarik = QPushButton("Tarik Kembali Lomba")
+        self.btn_tarik.setMinimumHeight(42)
+        self.btn_tarik.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_tarik.setStyleSheet("""
+QPushButton {
+    background-color: #DC2626; color: white; font-size: 14px; font-weight: bold;
+    border-radius: 10px; border: none; padding: 0 24px;
+}
+QPushButton:hover { background-color: #B91C1C; }
+""")
+        self.btn_tarik.clicked.connect(self._handle_tarik)
+        self.btn_tarik.hide()
+        action_row.addWidget(self.btn_tarik)
 
         content_layout.addLayout(action_row)
 
-        root_layout.addWidget(content_area, 1)
+        scroll.setWidget(content_area)
+        root_layout.addWidget(scroll, 1)
 
-    def load_post(self, post):
-        """Memuat data spesifik postingan lomba untuk ditinjau."""
+    def load_post(self, post, dari="antrian"):
+        """Memuat data spesifik postingan lomba untuk ditinjau (dari Antrian atau Riwayat)."""
         self.current_post = post
+        self.btn_back.setText("← Kembali ke Riwayat" if dari == "riwayat" else "← Kembali ke Antrian")
+
+        status = post.get("status") or "Ditangguhkan"
+        warna_map = {
+            "Ditangguhkan": ("#FFEFC2", "#B45309"),
+            "Disetujui": ("#DCFCE7", "#15803D"),
+            "Revisi": ("#FEF3C7", "#D97706"),
+            "Ditolak": ("#FEE2E2", "#B91C1C"),
+            "Ditarik": ("#E2E8F0", "#475569"),
+        }
+        bg_s, fg_s = warna_map.get(status, ("#E2E8F0", "#475569"))
+        self.lbl_status_badge.setText(status)
+        self.lbl_status_badge.setStyleSheet(
+            f"background-color: {bg_s}; color: {fg_s}; border-radius: 14px; "
+            "padding: 5px 14px; font-size: 12px; font-weight: bold;"
+        )
+
         self.lbl_judul.setText(post.get("judul", "Lomba Tanpa Judul"))
-        
+
         pembuat = post.get("pembuat") or "Pengguna"
-        waktu_str = "2 jam lalu"
+        waktu_str = "baru saja"
         dibuat = post.get("dibuat_pada")
         if dibuat:
             try:
@@ -330,21 +430,53 @@ QPushButton:hover { background-color: #B91C1C; }
         self.lbl_meta.setText(f"Diajukan oleh {pembuat}   •   {waktu_str}")
 
         self.lbl_kategori.setText(post.get("kategori") or "Umum")
-        
+        tgl = post.get("tanggal_lomba")
+        self.lbl_tanggal.setText(helpers.format_tanggal(tgl) if tgl else "Belum ditentukan")
         tenggat = post.get("tenggat_lomba")
-        if tenggat:
-            self.lbl_deadline.setText(str(tenggat))
-        else:
-            self.lbl_deadline.setText("Belum ditentukan")
+        self.lbl_deadline.setText(helpers.format_tanggal(tenggat) if tenggat else "Belum ditentukan")
 
-        self.lbl_deskripsi.setText(post.get("deskripsi") or "Tidak ada deskripsi rinci.")
+        self.txt_deskripsi.setPlainText(post.get("deskripsi") or "Tidak ada deskripsi rinci.")
+        syarat_teks = (post.get("syarat") or "").strip()
+        self.txt_syarat.setPlainText(syarat_teks if syarat_teks else "Tidak ada syarat khusus.")
+
+        alasan = (post.get("catatan_admin") or post.get("alasan_singkat") or "").strip()
+        if status in ("Revisi", "Ditolak", "Ditarik") and alasan:
+            judul_cat = "Alasan Penarikan Lomba" if status == "Ditarik" else f"Catatan Admin ({status})"
+            self.lbl_catatan_title.setText(judul_cat)
+            self.lbl_catatan_body.setText(alasan)
+            self.catatan_box.show()
+        else:
+            self.catatan_box.hide()
+
+        sedang_menunggu = (status == "Ditangguhkan")
+        self.btn_setujui.setVisible(sedang_menunggu)
+        self.btn_revisi.setVisible(sedang_menunggu)
+        self.btn_tolak.setVisible(sedang_menunggu)
+        self.btn_tarik.setVisible(status == "Disetujui")
 
     def _buka_pratinjau_poster(self):
         if not self.current_post:
             return
         path = resolve_poster_path(self.current_post)
+        if path and path.lower().endswith(".pdf"):
+            # Poster unggahan berformat PDF: QPixmap tidak bisa memuatnya, jadi buka dengan aplikasi PDF bawaan.
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            return
         dlg = PosterPreviewDialog(path, parent=self)
         dlg.exec()
+
+    @staticmethod
+    def _dekripsi_sementara(sumber, nama_enc):
+        """'1699999_Proposal.pdf.enc' -> berkas 'Proposal.pdf' hasil dekripsi di folder cache (ditimpa tiap dibuka)."""
+        import enkripsi
+        folder = os.path.join(file_storage.folder_jenis("cache"), "surat_resmi")
+        os.makedirs(folder, exist_ok=True)
+        nama = os.path.basename(nama_enc)[:-len(".enc")]
+        if "_" in nama and nama.split("_", 1)[0].isdigit():
+            nama = nama.split("_", 1)[1]
+        tujuan = os.path.join(folder, nama or "dokumen.pdf")
+        enkripsi.dekripsi_berkas(sumber, tujuan)
+        return tujuan
 
     def _buka_surat_resmi(self):
         if not self.current_post:
@@ -353,14 +485,23 @@ QPushButton:hover { background-color: #B91C1C; }
         if dokumen:
             unggah_path = os.path.join(file_storage.folder_jenis("dokumen"), dokumen)
             if os.path.exists(unggah_path):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(unggah_path))
+                buka_path = unggah_path
+                if dokumen.endswith(".enc"):
+                    # Dokumen pendukung disimpan terenkripsi: dekripsi dulu ke folder sementara, baru dibuka.
+                    try:
+                        buka_path = self._dekripsi_sementara(unggah_path, dokumen)
+                    except Exception as e:
+                        logger.exception("Admin: gagal mendekripsi dokumen %s", dokumen)
+                        show_toast(self, "Dokumen Tidak Bisa Dibuka", str(e), kind="tolak")
+                        return
+                QDesktopServices.openUrl(QUrl.fromLocalFile(buka_path))
                 return
-        nama_tampil = dokumen or "surat_resmi.pdf"
+        nama_tampil = dokumen or "dokumen_pendukung.pdf"
         dlg = AdminModalDialog(
             mode="info",
-            title="Dokumen Surat Resmi",
+            title="Dokumen Pendukung",
             subtitle="Lampiran verifikasi penyelenggara",
-            message=f"Berkas lampiran: {nama_tampil}\n\nDokumen resmi dari penyelenggara lomba telah tersedia dalam data pengajuan.",
+            message=f"Berkas lampiran: {nama_tampil}\n\nDokumen pendukung dari penyelenggara lomba telah tersedia dalam data pengajuan.",
             confirm_text="Tutup",
             cancel_text="",
             parent=self.window()
@@ -438,13 +579,45 @@ QPushButton:hover { background-color: #B91C1C; }
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_text:
             try:
                 current_admin = data_store.current_user.get("email") if data_store.current_user else "admin@teamup.com"
+                ringkas = dlg.result_text.splitlines()[0][:90]
                 repository.putuskan_postingan(
                     self.current_post["id"],
                     "Ditolak",
-                    alasan_singkat=dlg.result_text,
+                    alasan_singkat=ringkas,
+                    catatan_admin=dlg.result_text,
                     oleh=current_admin
                 )
                 show_toast(self, "Pengajuan Ditolak", f"Lomba “{judul}” telah ditolak dan dicatat di riwayat.", kind="tolak")
                 self.action_completed.emit()
             except Exception as e:
                 show_toast(self, "Gagal Menolak", str(e), kind="tolak")
+
+    def _handle_tarik(self):
+        if not self.current_post:
+            return
+        judul = self.current_post.get("judul", "")
+        dlg = AdminModalDialog(
+            mode="tolak",
+            title="Tarik Kembali Lomba",
+            subtitle="Wajib tuliskan alasan penarikan lomba dari katalog publik",
+            placeholder="Contoh: Penyelenggara membatalkan kompetisi atau tautan pendaftaran bermasalah.",
+            default_text="",
+            confirm_text="Tarik Lomba",
+            cancel_text="Batal",
+            parent=self.window()
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_text:
+            try:
+                current_admin = data_store.current_user.get("email") if data_store.current_user else "admin@teamup.com"
+                ringkas = dlg.result_text.splitlines()[0][:90]
+                repository.putuskan_postingan(
+                    self.current_post["id"],
+                    "Ditarik",
+                    alasan_singkat=ringkas,
+                    catatan_admin=dlg.result_text,
+                    oleh=current_admin
+                )
+                show_toast(self, "Lomba Berhasil Ditarik", f"“{judul}” telah dicabut dari beranda pengguna.", kind="tolak")
+                self.action_completed.emit()
+            except Exception as e:
+                show_toast(self, "Gagal Menarik Lomba", str(e), kind="tolak")

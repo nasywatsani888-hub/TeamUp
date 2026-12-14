@@ -103,14 +103,19 @@ class PostDetailPage(ContentPage):
                               "lambat 1x24 jam. Anda akan dapat notifikasi apabila lomba berhasil diverifikasi."))
             self.body_layout.addLayout(self.make_stats())
             self.add_description()
+            self.add_syarat()
             self.add_dates()
             self.add_buttons_ditangguhkan()
         elif status == "Disetujui":
             self.body_layout.addLayout(self.make_stats())
             self.add_description()
+            self.add_syarat()
             self.add_dates()
+            self.add_buttons_disetujui()
         elif status == "Revisi":
             self.add_revisi()
+        elif status == "Ditarik":
+            self.add_ditarik()
         else:   # Ditolak
             self.add_ditolak()
         self.body_layout.addStretch()
@@ -121,7 +126,7 @@ class PostDetailPage(ContentPage):
         organizer = f"Diselenggarakan oleh {post['penyelenggara']}"
         diunggah = f"Diunggah {format_hari(post['diunggah_hari_lalu'])}"
         status = post["status"]
-        if status == "Disetujui":
+        if status in ("Disetujui", "Ditarik"):
             parts = [organizer, diunggah]
         elif status == "Ditolak":
             parts = [diunggah, "Postingan kamu"]
@@ -198,6 +203,17 @@ class PostDetailPage(ContentPage):
         description.setStyleSheet("font-size: 12px;")
         self.body_layout.addWidget(description)
 
+    def add_syarat(self):
+        baris = [s.strip() for s in str(self.post.get("syarat") or "").splitlines() if s.strip()]
+        if not baris:
+            return
+        self.body_layout.addWidget(self.make_heading("Syarat & Ketentuan"))
+        teks = "\n".join(f"• {s}" for s in baris)
+        label = QLabel(teks)
+        label.setWordWrap(True)
+        label.setStyleSheet("font-size: 12px;")
+        self.body_layout.addWidget(label)
+
     def add_dates(self):
         row = QHBoxLayout()
         row.setSpacing(40)
@@ -250,6 +266,20 @@ class PostDetailPage(ContentPage):
             row.addWidget(cancel, 1)
         self.body_layout.addLayout(row)
 
+    def add_buttons_disetujui(self):
+        self.body_layout.addSpacing(8)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        hapus = self.make_button("  Hapus Postingan", styles.POST_TRASH_BUTTON_STYLE, "trash", "#D9534F")
+        hapus.setStyleSheet(
+            styles.POST_TRASH_BUTTON_STYLE
+            + "QPushButton { color: #D9534F; font-size: 12px; font-weight: bold; padding: 9px 20px; }"
+        )
+        hapus.clicked.connect(lambda: self.delete_requested.emit(self.post["id"]))
+        row.addWidget(hapus)
+        row.addStretch()
+        self.body_layout.addLayout(row)
+
     def add_revisi(self):
         post = self.post
         quote = "“" + post["catatan_admin"] + "”"
@@ -279,6 +309,7 @@ class PostDetailPage(ContentPage):
             row.addLayout(column, 1)
             self.body_layout.addWidget(box)
         self.body_layout.addWidget(self.make_heading("Ringkasan isinya (tidak berubah)"))
+        self.add_syarat()
         self.add_dates()
         self.body_layout.addSpacing(8)
         row = QHBoxLayout()
@@ -286,6 +317,32 @@ class PostDetailPage(ContentPage):
         fix = self.make_button("Perbaiki && kirim ulang", styles.POST_BLUE_BUTTON_STYLE, "edit", "#FFFFFF")
         fix.clicked.connect(lambda: self.revise_requested.emit(post["id"]))
         row.addWidget(fix, 1)
+        row.addWidget(self.make_trash_button())
+        self.body_layout.addLayout(row)
+
+    def add_ditarik(self):
+        post = self.post
+        alasan = post.get("catatan_admin") or post.get("alasan_singkat") or "Lomba ditarik kembali oleh admin."
+        quote = "“" + alasan + "”"
+        self.body_layout.addWidget(self.make_box(
+            styles.POST_BOX_RED, "ⓘ", "#D9534F", "Lomba ditarik kembali oleh admin", quote,
+            f"Ditarik oleh Admin  •  {format_hari(post['catatan_hari_lalu'])}"))
+        self.body_layout.addWidget(self.make_box(
+            styles.POST_BOX_YELLOW, "ⓘ", "#E8892B", "",
+            "Lomba ini sudah dicabut dari beranda dan daftar lomba publik. Anda dapat menghapus postingan "
+            "ini atau mengunggah info lomba baru."))
+        self.add_description()
+        self.add_syarat()
+        self.add_dates()
+        self.body_layout.addSpacing(8)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        new = self.make_button("+  Unggah Lomba Baru", styles.POST_BLUE_BUTTON_STYLE)
+        contact = self.make_button("Hubungi Admin", styles.POST_OUTLINE_BUTTON_STYLE)
+        new.clicked.connect(self.new_post_requested)
+        contact.clicked.connect(self.contact_admin_requested)
+        row.addWidget(new, 2)
+        row.addWidget(contact, 1)
         row.addWidget(self.make_trash_button())
         self.body_layout.addLayout(row)
 

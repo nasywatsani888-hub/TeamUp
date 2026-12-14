@@ -361,6 +361,7 @@ POST_STATUS_COLORS = {
     "Ditangguhkan": ("#FFEFC2", "#E39A1F"),
     "Revisi": ("#EBA33A", "#FFFFFF"),
     "Ditolak": ("#F7C6C6", "#8E2A2A"),
+    "Ditarik": ("#E2E8F0", "#475569"),
 }
 
 
@@ -374,7 +375,18 @@ POST_FORM_STYLE = f"""
     border: 1px solid {COLOR_PRIMARY};
 }}
 #PostForm QLineEdit[invalid="true"] {{ background-color: #F7C6C6; border: 1px solid #E57373; }}
-#PostForm QComboBox::drop-down, #PostForm QDateEdit::drop-down {{ border: none; width: 26px; }}
+#PostForm QComboBox::drop-down {{ border: none; width: 26px; }}
+#PostForm QDateEdit::drop-down {{
+    subcontrol-origin: padding; subcontrol-position: top right;
+    width: 28px; border-left: 1px solid #CBD6E2; background-color: #F3F8FD;
+}}
+#PostForm QCheckBox {{ font-size: 12px; color: {COLOR_TEXT}; spacing: 6px; padding: 3px 0px; }}
+#PostForm QCheckBox::indicator {{
+    width: 16px; height: 16px; border: 1px solid #94A3B8; border-radius: 3px; background-color: white;
+}}
+#PostForm QCheckBox::indicator:checked {{
+    background-color: {COLOR_PRIMARY}; border: 1px solid {COLOR_PRIMARY};
+}}
 #PostForm QLabel[role="section"] {{ font-size: 14px; font-weight: bold; color: {COLOR_NAVY}; }}
 #PostForm QLabel[role="field"] {{ font-size: 11px; font-weight: bold; color: {COLOR_NAVY}; }}
 #PostForm QLabel[role="hint"] {{ font-size: 10px; color: {COLOR_SUBTEXT}; }}
@@ -401,6 +413,7 @@ POST_BAND_COLORS = {          # warna pita di atas halaman detail, sesuai status
     "Disetujui": "#DDEFC9",
     "Revisi": "#EBA33A",
     "Ditolak": "#E8352A",
+    "Ditarik": "#CBD6E2",
 }
 POST_BAND_DARK = ("Revisi", "Ditolak")   # pita gelap -> panah kembali berwarna putih
 

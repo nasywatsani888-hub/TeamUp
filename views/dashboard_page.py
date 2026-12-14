@@ -241,10 +241,16 @@ class DashboardPage(BasePage):
     def handle_post_delete(self, post_id):
         post = data_store.get_postingan_by_id(post_id)
         dialog = self.get_dialog("konfirmasi_hapus", lambda: ConfirmDialog(self, tone="hapus"))
-        dialog.set_content(
-            "Hapus Pengajuan", "Apakah kamu yakin ingin menghapus pengajuan", post["judul"],
-            "Setelah pengajuan dihapus, pengajuan akan dibatalkan dan tidak akan diteruskan ke proses "
-            "verifikasi admin", "Ya, hapus pengajuan")
+        if post["status"] == "Disetujui":
+            dialog.set_content(
+                "Hapus Postingan Lomba", "Apakah kamu yakin ingin menghapus postingan", post["judul"],
+                "Karena postingan ini sudah disetujui, menghapusnya juga akan mencabut info lomba dari "
+                "beranda dan daftar lomba publik", "Ya, hapus postingan")
+        else:
+            dialog.set_content(
+                "Hapus Pengajuan", "Apakah kamu yakin ingin menghapus pengajuan", post["judul"],
+                "Setelah pengajuan dihapus, pengajuan akan dibatalkan dan tidak akan diteruskan ke proses "
+                "verifikasi admin", "Ya, hapus pengajuan")
         if self.run_dialog(dialog):
             try:
                 data_store.hapus_postingan(post_id)

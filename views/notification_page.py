@@ -24,6 +24,10 @@ def make_icon_circle(jenis):
         circle.setText("✓")
         circle.setStyleSheet("background-color: #7BC950; color: white; border-radius: 20px; "
                              "font-size: 20px; font-weight: bold;")
+    elif jenis == "ditarik":
+        circle.setText("!")
+        circle.setStyleSheet("background-color: #E2E8F0; color: #475569; border: 2px solid #94A3B8; "
+                             "border-radius: 20px; font-size: 18px; font-weight: bold;")
     else:   # revisi
         circle.setText("!")
         circle.setStyleSheet("background-color: #FDE2E7; color: #E53935; border: 2px solid #E53935; "
@@ -37,6 +41,8 @@ def make_message(notif):
         return f"{html.escape(notif['nama'])} tertarik jadi partner kamu di {html.escape(notif['lomba'])}"
     if notif["jenis"] == "disetujui":
         return f"Postingan <b>{html.escape(notif['judul'])}</b> kamu disetujui admin"
+    if notif["jenis"] == "ditarik":
+        return f"Postingan <b>{html.escape(notif['judul'])}</b> kamu ditarik kembali oleh admin"
     return f"Postingan <b>{html.escape(notif['judul'])}</b> perlu revisi - lihat catatan admin"
 
 
@@ -136,6 +142,8 @@ class NotificationPage(BasePage):
             self.partner_profile_requested.emit(notif["email"])
         elif notif["jenis"] == "disetujui":
             self.post_requested.emit("Disetujui")
+        elif notif["jenis"] == "ditarik":
+            self.post_requested.emit("Ditarik")
         else:
             self.post_requested.emit("Revisi")
 

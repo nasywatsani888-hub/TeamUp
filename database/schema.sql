@@ -122,8 +122,10 @@ CREATE TABLE IF NOT EXISTS postingan (
     poster            TEXT NOT NULL DEFAULT '',            -- nama berkas yang diunggah user
     dokumen           TEXT NOT NULL DEFAULT '',
     gambar            TEXT NOT NULL DEFAULT '',            -- nama gambar di assets/poster/ untuk kotak kecil
+    syarat            TEXT NOT NULL DEFAULT '',            -- syarat & ketentuan lomba (per baris)
+    lomba_id          INTEGER REFERENCES lomba(id) ON DELETE SET NULL,
     status            TEXT NOT NULL DEFAULT 'Ditangguhkan'
-                      CHECK (status IN ('Ditangguhkan', 'Disetujui', 'Revisi', 'Ditolak')),
+                      CHECK (status IN ('Ditangguhkan', 'Disetujui', 'Revisi', 'Ditolak', 'Ditarik')),
     dilihat           INTEGER NOT NULL DEFAULT 0 CHECK (dilihat >= 0),
     tersimpan         INTEGER NOT NULL DEFAULT 0 CHECK (tersimpan >= 0),
     partner_tertarik  INTEGER NOT NULL DEFAULT 0 CHECK (partner_tertarik >= 0),
@@ -145,9 +147,10 @@ CREATE TABLE IF NOT EXISTS notifikasi (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,     -- penerima
     pengirim_id INTEGER REFERENCES users(id) ON DELETE SET NULL,             -- rujukan; nama & email lewat JOIN
-    jenis       TEXT NOT NULL CHECK (jenis IN ('partner', 'disetujui', 'revisi')),
+    jenis       TEXT NOT NULL CHECK (jenis IN ('partner', 'disetujui', 'revisi', 'ditarik')),
     judul       TEXT NOT NULL DEFAULT '',                                    -- judul lomba / postingan terkait
     dibaca      INTEGER NOT NULL DEFAULT 0 CHECK (dibaca IN (0, 1)),
+    remark      TEXT NOT NULL DEFAULT '',
     dibuat_pada TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_notifikasi_user_dibaca ON notifikasi(user_id, dibaca, dibuat_pada DESC);

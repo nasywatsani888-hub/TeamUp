@@ -62,8 +62,13 @@ Rectangle {
                     color: "#0F2E6B"; font.pixelSize: 13; font.bold: true
                 }
             }
+            FontMetrics { id: ukuranJudul; font: judulKartu.font }
             AppText {
+                id: judulKartu
                 Layout.fillWidth: true
+                Layout.preferredHeight: Math.ceil(ukuranJudul.lineSpacing * 2)   // selalu 2 baris: tinggi kartu seragam
+                maximumLineCount: 2
+                elide: Text.ElideRight
                 text: card.lomba.judul
                 wrapMode: Text.WordWrap
                 color: "#0F2E6B"; font.pixelSize: 16; font.bold: true

@@ -1,9 +1,11 @@
 # views/card_grid.py — grid kartu yang jumlah kolomnya menyesuaikan lebar (tanpa scroll kanan-kiri)
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QSizePolicy, QWidget
 
 
 class CardGrid(QWidget):
+    lebar_baris = Signal(int)   # lebar satu baris kartu (dipakai banner Beranda)
+
     def __init__(self, card_width, spacing=20):
         super().__init__()
         self.card_width = card_width
@@ -47,6 +49,9 @@ class CardGrid(QWidget):
         columns = max(1, (self.width() + self.spacing) // (self.card_width + self.spacing))
         for index, card in enumerate(self.cards):
             self.grid.addWidget(card, index // columns, index % columns)
+        isi = min(columns, len(self.cards))
+        if isi:
+            self.lebar_baris.emit(isi * self.card_width + (isi - 1) * self.spacing)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

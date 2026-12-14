@@ -10,6 +10,7 @@
 #   * [Bug #047]: Streaming kursor & opsi paginasi pada muat_lomba().
 #   * [Bug #052]: Streaming kursor & opsi paginasi pada muat_riwayat().
 #   * [Bug #053, #054]: Perbaikan validasi remark string kosong dengan 'if remark is not None:'.
+import os
 import sqlite3
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -105,7 +106,7 @@ def _validasi_cursor_waktu(cursor_waktu, presisi_ms=False):
         return dt.strftime(FORMAT_WAKTU)
     except (TypeError, ValueError) as exc:
         raise DataTidakValid(f"Format cursor timestamp tidak valid: {cursor_waktu}") from exc
-KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen")
+KOLOM_POSTINGAN = ("judul", "kategori", "deskripsi", "tanggal_lomba", "tenggat_lomba", "link", "kontak", "poster", "dokumen", "syarat")
 
 # SQL statis untuk kirim ulang perbaikan postingan (kolom tak diubah dipertahankan lewat CASE).
 _SQL_UBAH_POSTINGAN = (
@@ -119,6 +120,7 @@ _SQL_UBAH_POSTINGAN = (
     "kontak = CASE WHEN :ubah_kontak THEN :kontak ELSE kontak END, "
     "poster = CASE WHEN :ubah_poster THEN :poster ELSE poster END, "
     "dokumen = CASE WHEN :ubah_dokumen THEN :dokumen ELSE dokumen END, "
+    "syarat = CASE WHEN :ubah_syarat THEN :syarat ELSE syarat END, "
     "status = 'Ditangguhkan', alasan_singkat = '', catatan_admin = '', catatan_pada = NULL, "
     "bagian_diperbaiki = '', dibuat_pada = :sekarang, diperbarui_pada = :sekarang WHERE id = :id"
 )
@@ -148,12 +150,79 @@ def _menit_lalu(teks, sekarang=None):
     return max(0, int((sekarang - _baca_waktu(teks)).total_seconds() // 60))
 
 
+_BULAN_ID = (
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+)
+_EKSTENSI_POSTER_GAMBAR = (".png", ".jpg", ".jpeg", ".webp")
+
+
 def _iso(tanggal):
     return tanggal.isoformat() if tanggal else None
 
 
 def _dari_iso(teks):
     return date.fromisoformat(teks) if teks else None
+
+
+def _simpan_tanggal_post(val):
+    """Konversi date, tuple rentang (awal, akhir), atau string tanggal menjadi teks database."""
+    if val is None or val == "":
+        return None
+    if isinstance(val, (tuple, list)) and len(val) == 2:
+        awal = _simpan_tanggal_post(val[0])
+        akhir = _simpan_tanggal_post(val[1])
+        if awal and akhir and awal != akhir:
+            return f"{awal}..{akhir}"
+        return awal or akhir
+    if isinstance(val, datetime):
+        return val.date().isoformat()
+    if isinstance(val, date):
+        return val.isoformat()
+    teks = str(val).strip()
+    return teks or None
+
+
+def _baca_tanggal_post(teks):
+    """Baca tanggal tunggal sebagai date ISO, atau biarkan string rentang YYYY-MM-DD..YYYY-MM-DD."""
+    if not teks:
+        return None
+    s = str(teks).strip()
+    if ".." not in s:
+        try:
+            return date.fromisoformat(s)
+        except ValueError:
+            return s
+    return s
+
+
+def _format_tanggal_display(teks):
+    """Ubah ISO tanggal atau rentang 'YYYY-MM-DD..YYYY-MM-DD' ke teks Indonesia untuk tabel lomba."""
+    if not teks:
+        return ""
+    s = str(teks).strip()
+    if ".." in s:
+        bagian = [b.strip() for b in s.split("..", 1)]
+        try:
+            d1 = date.fromisoformat(bagian[0])
+            d2 = date.fromisoformat(bagian[1])
+        except ValueError:
+            return s
+        if d1 == d2:
+            return f"{d1.day} {_BULAN_ID[d1.month - 1]} {d1.year}"
+        if d1.year == d2.year and d1.month == d2.month:
+            return f"{d1.day} - {d2.day} {_BULAN_ID[d1.month - 1]} {d1.year}"
+        if d1.year == d2.year:
+            return f"{d1.day} {_BULAN_ID[d1.month - 1]} - {d2.day} {_BULAN_ID[d2.month - 1]} {d1.year}"
+        return (
+            f"{d1.day} {_BULAN_ID[d1.month - 1]} {d1.year} - "
+            f"{d2.day} {_BULAN_ID[d2.month - 1]} {d2.year}"
+        )
+    try:
+        d = date.fromisoformat(s)
+        return f"{d.day} {_BULAN_ID[d.month - 1]} {d.year}"
+    except ValueError:
+        return s
 
 
 def _chunk_list(lst, size=499):
@@ -468,18 +537,21 @@ def amankan_kontak_lama(batch_size=100):
 
 
 def _dict_postingan(r, sekarang):
+    keys = r.keys()
     return {
         "id": r["id"], "judul": r["judul"], "gambar": [r["gambar"]] if r["gambar"] else [],
         "kategori": r["kategori"], "penyelenggara": r["penyelenggara"], "deskripsi": r["deskripsi"],
-        "tanggal_lomba": _dari_iso(r["tanggal_lomba"]), "tenggat_lomba": _dari_iso(r["tenggat_lomba"]),
+        "syarat": r["syarat"] if "syarat" in keys else "",
+        "lomba_id": r["lomba_id"] if "lomba_id" in keys else None,
+        "tanggal_lomba": _baca_tanggal_post(r["tanggal_lomba"]), "tenggat_lomba": _dari_iso(r["tenggat_lomba"]),
         "link": r["link"], "kontak": _baca_kontak(r["kontak"]), "poster": r["poster"], "dokumen": r["dokumen"],
         "status": r["status"], "diunggah_hari_lalu": _hari_lalu(r["dibuat_pada"], sekarang),
         "dilihat": r["dilihat"], "tersimpan": r["tersimpan"], "partner_tertarik": r["partner_tertarik"],
         "alasan_singkat": r["alasan_singkat"], "catatan_admin": r["catatan_admin"],
         "catatan_hari_lalu": _hari_lalu(r["catatan_pada"], sekarang) if r["catatan_pada"] else 0,
         "bagian_diperbaiki": r["bagian_diperbaiki"], "pemilik": r["pemilik"],
-        "remark": r["remark"] if "remark" in r.keys() else "",
-        "dibuat_pada": r["dibuat_pada"] if "dibuat_pada" in r.keys() else "",
+        "remark": r["remark"] if "remark" in keys else "",
+        "dibuat_pada": r["dibuat_pada"] if "dibuat_pada" in keys else "",
     }
 
 
@@ -532,10 +604,11 @@ def tambah_postingan(email_pemilik, data):
         gambar_utama = gambar_val or ""
     with db.koneksi() as c:
         cur = c.execute(
-            "INSERT INTO postingan(user_id, judul, kategori, penyelenggara, deskripsi, tanggal_lomba, tenggat_lomba, "
-            "link, kontak, poster, dokumen, gambar, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO postingan(user_id, judul, kategori, penyelenggara, deskripsi, syarat, tanggal_lomba, tenggat_lomba, "
+            "link, kontak, poster, dokumen, gambar, remark) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (_id_user(c, email_pemilik), data["judul"], data["kategori"], data["penyelenggara"], data.get("deskripsi", ""),
-             _iso(data.get("tanggal_lomba")), _iso(data.get("tenggat_lomba")), data.get("link", ""), enkripsi.enkripsi_teks(data.get("kontak", "")),
+             data.get("syarat", ""), _simpan_tanggal_post(data.get("tanggal_lomba")), _iso(data.get("tenggat_lomba")),
+             data.get("link", ""), enkripsi.enkripsi_teks(data.get("kontak", "")),
              data.get("poster", ""), data.get("dokumen", ""), gambar_utama, data.get("remark", "Pengajuan baru pengguna")))
         return cur.lastrowid
 
@@ -558,7 +631,9 @@ def perbarui_postingan(post_id, data, email_pemilik=None):
             param["ubah_" + k] = 1 if ada else 0
             if not ada:
                 param[k] = None
-            elif k in ("tanggal_lomba", "tenggat_lomba"):
+            elif k == "tanggal_lomba":
+                param[k] = _simpan_tanggal_post(data[k])
+            elif k == "tenggat_lomba":
                 param[k] = _iso(data[k])
             elif k == "kontak":
                 param[k] = enkripsi.enkripsi_teks(data[k])
@@ -569,15 +644,18 @@ def perbarui_postingan(post_id, data, email_pemilik=None):
 
 @_bungkus
 def hapus_postingan(post_id, email_pemilik=None):
-    """DELETE (batalkan / hapus pengajuan). ATURAN: postingan yang sudah Disetujui tidak boleh dihapus pemiliknya."""
+    """DELETE (batalkan / hapus pengajuan). Pemilik dapat menghapus postingan pada status valid mana pun;
+    jika sudah dipublikasikan sebagai lomba, entri katalog lomba ikut dihapus."""
     with db.koneksi() as c:
-        baris = c.execute("SELECT p.status, u.email AS pemilik FROM postingan p JOIN users u ON u.id = p.user_id "
+        baris = c.execute("SELECT p.*, u.email AS pemilik FROM postingan p JOIN users u ON u.id = p.user_id "
                           "WHERE p.id = ?", (post_id,)).fetchone()
         if baris is None:
             return False
         izin, pesan = hak_akses.boleh_hapus_postingan(email_pemilik, baris["pemilik"], baris["status"])
         if not izin:
             raise HakAksesDitolak(pesan)
+        if baris["status"] == "Disetujui" or ("lomba_id" in baris.keys() and baris["lomba_id"] is not None):
+            _cabut_dari_lomba(c, baris)
         c.execute("DELETE FROM postingan WHERE id = ?", (post_id,))
         return True
 
@@ -617,11 +695,43 @@ def _normalisasi_teks(teks):
     return unicodedata.normalize("NFKC", str(teks or "")).strip().casefold()
 
 
+def _cabut_dari_lomba(c, baris):
+    """Hapus lomba hasil publikasi postingan ini dari katalog publik saat ditarik admin atau dihapus pemilik."""
+    lomba_id = baris["lomba_id"] if "lomba_id" in baris.keys() else None
+    if lomba_id is not None:
+        c.execute("DELETE FROM lomba WHERE id = ?", (lomba_id,))
+        return
+    penyelenggara = baris["penyelenggara"] or "Penyelenggara Terverifikasi"
+    row = c.execute(
+        "SELECT id FROM lomba WHERE judul = ? COLLATE NOCASE AND penyelenggara = ? COLLATE NOCASE LIMIT 1",
+        (baris["judul"], penyelenggara),
+    ).fetchone()
+    if row is None:
+        row = c.execute(
+            "SELECT id FROM lomba WHERE judul_norm = ? AND penyelenggara_norm = ? LIMIT 1",
+            (_normalisasi_teks(baris["judul"]), _normalisasi_teks(penyelenggara)),
+        ).fetchone()
+    if row is not None:
+        lain = c.execute(
+            "SELECT 1 FROM postingan WHERE id != ? AND status = 'Disetujui' AND lomba_id = ? LIMIT 1",
+            (baris["id"], row["id"]),
+        ).fetchone()
+        if lain is None:
+            c.execute("DELETE FROM lomba WHERE id = ?", (row["id"],))
+
+
 def _publikasikan_ke_lomba(c, baris, sekarang):
     """
-    Salin postingan yang disetujui ke katalog tabel 'lomba' jika belum ada.
-    Cek duplikasi memakai indeks COLLATE NOCASE dan indeks normalisasi Unicode (idx_lomba_norm).
+    Salin postingan yang disetujui ke katalog tabel 'lomba' jika belum ada,
+    lalu tautkan postingan.lomba_id agar bisa dicabut kembali saat ditarik/dihapus.
     """
+    keys = baris.keys()
+    lomba_terkait = baris["lomba_id"] if "lomba_id" in keys else None
+    if lomba_terkait is not None:
+        masih_ada = c.execute("SELECT id FROM lomba WHERE id = ?", (lomba_terkait,)).fetchone()
+        if masih_ada:
+            return
+
     penyelenggara = baris["penyelenggara"] or "Penyelenggara Terverifikasi"
     judul_norm = _normalisasi_teks(baris["judul"])
     penyelenggara_norm = _normalisasi_teks(penyelenggara)
@@ -630,16 +740,18 @@ def _publikasikan_ke_lomba(c, baris, sekarang):
         (baris["judul"], penyelenggara),
     ).fetchone()
     if sudah_ada:
+        c.execute("UPDATE postingan SET lomba_id = ? WHERE id = ?", (sudah_ada["id"], baris["id"]))
         return
     sudah_ada_norm = c.execute(
         "SELECT id FROM lomba WHERE judul_norm = ? AND penyelenggara_norm = ? LIMIT 1",
         (judul_norm, penyelenggara_norm),
     ).fetchone()
     if sudah_ada_norm:
+        c.execute("UPDATE postingan SET lomba_id = ? WHERE id = ?", (sudah_ada_norm["id"], baris["id"]))
         return
 
     tenggat = baris["tenggat_lomba"] or (_sekarang() + timedelta(days=30)).date().isoformat()
-    tanggal_pel = baris["tanggal_lomba"] or ""
+    tanggal_pel = _format_tanggal_display(baris["tanggal_lomba"])
     jenis = _petakan_jenis_lomba(baris["kategori"])
     cur = c.execute(
         "INSERT INTO lomba(judul, penyelenggara, kategori, warna, tanggal_pelaksanaan, "
@@ -650,15 +762,29 @@ def _publikasikan_ke_lomba(c, baris, sekarang):
          judul_norm, penyelenggara_norm),
     )
     lomba_id = cur.lastrowid
+    c.execute("UPDATE postingan SET lomba_id = ? WHERE id = ?", (lomba_id, baris["id"]))
     c.execute("INSERT OR IGNORE INTO lomba_jenjang(lomba_id, jenjang) VALUES (?, 'Mahasiswa')", (lomba_id,))
-    nama_poster = baris["gambar"] or baris["poster"] or ""
+
+    syarat_teks = baris["syarat"] if "syarat" in keys else ""
+    baris_syarat = [s.strip() for s in str(syarat_teks or "").splitlines() if s.strip()]
+    if baris_syarat:
+        c.executemany(
+            "INSERT OR IGNORE INTO syarat_lomba(lomba_id, urutan, isi_syarat) VALUES (?, ?, ?)",
+            [(lomba_id, idx, isi) for idx, isi in enumerate(baris_syarat, start=1)],
+        )
+
+    poster_unggah = str(baris["poster"] or "").strip()
+    if poster_unggah and os.path.splitext(poster_unggah)[1].lower() in _EKSTENSI_POSTER_GAMBAR:
+        nama_poster = poster_unggah
+    else:
+        nama_poster = baris["gambar"] or poster_unggah or ""
     if nama_poster:
         c.execute("INSERT INTO poster_lomba(lomba_id, nama_file) VALUES (?, ?)", (lomba_id, nama_poster))
 
 
 @_bungkus
 def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bagian_diperbaiki="", oleh=None):
-    """Sisi ADMIN: ubah status + buat notifikasi jika Disetujui/Revisi, dalam SATU transaksi."""
+    """Sisi ADMIN: ubah status + sinkronkan katalog lomba & buat notifikasi dalam SATU transaksi."""
     izin, pesan = hak_akses.boleh_putuskan_postingan(oleh)
     if not izin:
         raise HakAksesDitolak(pesan)
@@ -672,13 +798,16 @@ def putuskan_postingan(post_id, status, alasan_singkat="", catatan_admin="", bag
         c.execute("UPDATE postingan SET status = ?, alasan_singkat = ?, catatan_admin = ?, catatan_pada = ?, "
                   "bagian_diperbaiki = ?, diperbarui_pada = ? WHERE id = ?",
                   (status, alasan_singkat, catatan_admin, sekarang if catatan_admin else None, bagian_diperbaiki, sekarang, post_id))
-        if status in ("Disetujui", "Revisi"):
+        if status in ("Disetujui", "Revisi", "Ditarik"):
             # [Bug #012]: Cek status saat ini agar keputusan admin berulang bersifat idempoten & tidak memicu duplikasi notifikasi
             if baris["status"] != status:
                 c.execute("INSERT INTO notifikasi(user_id, jenis, judul, dibuat_pada) VALUES (?, ?, ?, ?)",
                           (baris["user_id"], status.lower(), baris["judul"], sekarang))
         if status == "Disetujui":
             _publikasikan_ke_lomba(c, baris, sekarang)
+        elif status == "Ditarik":
+            _cabut_dari_lomba(c, baris)
+            c.execute("UPDATE postingan SET lomba_id = NULL WHERE id = ?", (post_id,))
 
 
 # ================================================================== NOTIFIKASI

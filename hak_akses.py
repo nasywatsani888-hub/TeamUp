@@ -24,8 +24,8 @@ PERAN_PENGGUNA = "pengguna"
 
 # Aturan status postingan (sesuai flowchart: Ditangguhkan TIDAK bisa diedit sampai diverifikasi admin)
 STATUS_BISA_DIEDIT = ("Revisi",)
-STATUS_TIDAK_BISA_DIHAPUS = ("Disetujui",)
-STATUS_VALID = ("Ditangguhkan", "Disetujui", "Revisi", "Ditolak")
+STATUS_TIDAK_BISA_DIHAPUS = ()
+STATUS_VALID = ("Ditangguhkan", "Disetujui", "Revisi", "Ditolak", "Ditarik")
 
 # Matriks izin (dokumentasi + bahan presentasi). Isi sel = siapa yang boleh.
 MATRIKS_IZIN = {
@@ -103,7 +103,7 @@ def boleh_ubah_postingan(pelaku, pemilik, status):
 
 
 def boleh_hapus_postingan(pelaku, pemilik, status):
-    """Menghapus / membatalkan pengajuan: pemiliknya sendiri, status valid, dan bukan yang sudah Disetujui."""
+    """Menghapus / membatalkan pengajuan: pemiliknya sendiri pada status apa pun yang valid."""
     if not _normal(pelaku):
         return False, "Anda harus masuk terlebih dahulu."
     if not sama_orang(pelaku, pemilik):

@@ -18,10 +18,28 @@ import unicodedata
 import uuid
 from contextlib import contextmanager
 
+import file_storage
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB_PATH = os.environ.get("TEAMUP_DB") or os.path.join(BASE_DIR, "teamup.db")
+
+
+def _db_bersama():
+    """Satu database untuk aplikasi user DAN admin di komputer ini (mis. %APPDATA%/TeamUp/teamup.db),
+    walau keduanya diinstal di folder berbeda. teamup.db bawaan dipakai sebagai isi awal, sekali saja."""
+    folder = file_storage.folder_data()
+    os.makedirs(folder, exist_ok=True)
+    tujuan = os.path.join(folder, "teamup.db")
+    bawaan = os.path.join(BASE_DIR, "teamup.db")
+    if not os.path.exists(tujuan) and os.path.exists(bawaan):
+        sementara = f"{tujuan}.{uuid.uuid4().hex}.tmp"
+        shutil.copyfile(bawaan, sementara)
+        os.replace(sementara, tujuan)
+    return tujuan
+
+
+DB_PATH = os.environ.get("TEAMUP_DB") or _db_bersama()
 SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema.sql")
-SKEMA_VERSI = 4   # v4: kolom normalisasi Unicode & indeks deduplikasi lomba
+SKEMA_VERSI = 5   # v5: syarat & lomba_id di postingan, status Ditarik, dan notifikasi ditarik
 DEFAULT_QUERY_LIMIT = 500
 MAX_QUERY_LIMIT = 2000
 _jalur_terverifikasi = {}
@@ -162,6 +180,115 @@ def _jalankan_skema_transaksional(conn, schema_sql):
     conn.execute(f"PRAGMA user_version = {SKEMA_VERSI};")
 
 
+_SQL_POSTINGAN_V5_TMP = """
+CREATE TABLE postingan_v5_tmp (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    judul             TEXT NOT NULL,
+    kategori          TEXT NOT NULL,
+    penyelenggara     TEXT NOT NULL,
+    deskripsi         TEXT NOT NULL DEFAULT '',
+    tanggal_lomba     TEXT,
+    tenggat_lomba     TEXT,
+    link              TEXT NOT NULL DEFAULT '',
+    kontak            TEXT NOT NULL DEFAULT '',
+    poster            TEXT NOT NULL DEFAULT '',
+    dokumen           TEXT NOT NULL DEFAULT '',
+    gambar            TEXT NOT NULL DEFAULT '',
+    syarat            TEXT NOT NULL DEFAULT '',
+    lomba_id          INTEGER REFERENCES lomba(id) ON DELETE SET NULL,
+    status            TEXT NOT NULL DEFAULT 'Ditangguhkan'
+                      CHECK (status IN ('Ditangguhkan', 'Disetujui', 'Revisi', 'Ditolak', 'Ditarik')),
+    dilihat           INTEGER NOT NULL DEFAULT 0 CHECK (dilihat >= 0),
+    tersimpan         INTEGER NOT NULL DEFAULT 0 CHECK (tersimpan >= 0),
+    partner_tertarik  INTEGER NOT NULL DEFAULT 0 CHECK (partner_tertarik >= 0),
+    alasan_singkat    TEXT NOT NULL DEFAULT '',
+    catatan_admin     TEXT NOT NULL DEFAULT '',
+    catatan_pada      TEXT,
+    bagian_diperbaiki TEXT NOT NULL DEFAULT '' CHECK (bagian_diperbaiki IN ('', 'link')),
+    remark            TEXT NOT NULL DEFAULT '',
+    dibuat_pada       TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    diperbarui_pada   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+"""
+
+_SQL_NOTIFIKASI_V5_TMP = """
+CREATE TABLE notifikasi_v5_tmp (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    pengirim_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    jenis       TEXT NOT NULL CHECK (jenis IN ('partner', 'disetujui', 'revisi', 'ditarik')),
+    judul       TEXT NOT NULL DEFAULT '',
+    dibaca      INTEGER NOT NULL DEFAULT 0 CHECK (dibaca IN (0, 1)),
+    remark      TEXT NOT NULL DEFAULT '',
+    dibuat_pada TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+"""
+
+
+def _ddl_tabel(conn, nama_tabel):
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?;",
+        (nama_tabel,),
+    ).fetchone()
+    return row[0] if row and row[0] else ""
+
+
+def _migrasi_tabel_v5(conn, tabel_ada):
+    """Perbarui constraint CHECK dan kolom v5 pada tabel postingan serta notifikasi secara in-place."""
+    if "postingan" in tabel_ada:
+        kol_post = _kolom_tabel(conn, "postingan")
+        ddl_post = _ddl_tabel(conn, "postingan")
+        if "syarat" not in kol_post or "lomba_id" not in kol_post or "'Ditarik'" not in ddl_post:
+            if "syarat" not in kol_post:
+                conn.execute("ALTER TABLE postingan ADD COLUMN syarat TEXT NOT NULL DEFAULT '';")
+            if "lomba_id" not in kol_post:
+                conn.execute("ALTER TABLE postingan ADD COLUMN lomba_id INTEGER;")
+            conn.execute("DROP TABLE IF EXISTS postingan_v5_tmp;")
+            conn.execute(_SQL_POSTINGAN_V5_TMP)
+            conn.execute(
+                "INSERT INTO postingan_v5_tmp ("
+                "id, user_id, judul, kategori, penyelenggara, deskripsi, tanggal_lomba, tenggat_lomba, "
+                "link, kontak, poster, dokumen, gambar, syarat, lomba_id, status, dilihat, tersimpan, "
+                "partner_tertarik, alasan_singkat, catatan_admin, catatan_pada, bagian_diperbaiki, "
+                "remark, dibuat_pada, diperbarui_pada"
+                ") SELECT "
+                "id, user_id, judul, kategori, penyelenggara, deskripsi, tanggal_lomba, tenggat_lomba, "
+                "link, kontak, poster, dokumen, gambar, syarat, lomba_id, status, dilihat, tersimpan, "
+                "partner_tertarik, alasan_singkat, catatan_admin, catatan_pada, bagian_diperbaiki, "
+                "remark, dibuat_pada, diperbarui_pada FROM postingan;"
+            )
+            conn.execute("DROP TABLE postingan;")
+            conn.execute("ALTER TABLE postingan_v5_tmp RENAME TO postingan;")
+            if "lomba" in tabel_ada:
+                conn.execute(
+                    "UPDATE postingan SET lomba_id = ("
+                    "  SELECT l.id FROM lomba l "
+                    "  WHERE l.judul = postingan.judul COLLATE NOCASE "
+                    "    AND l.penyelenggara = postingan.penyelenggara COLLATE NOCASE "
+                    "  LIMIT 1"
+                    ") WHERE status = 'Disetujui' AND lomba_id IS NULL;"
+                )
+
+    if "notifikasi" in tabel_ada:
+        ddl_notif = _ddl_tabel(conn, "notifikasi")
+        if "'ditarik'" not in ddl_notif:
+            conn.execute("DROP TABLE IF EXISTS notifikasi_v5_tmp;")
+            conn.execute(_SQL_NOTIFIKASI_V5_TMP)
+            conn.execute(
+                "INSERT INTO notifikasi_v5_tmp ("
+                "id, user_id, pengirim_id, jenis, judul, dibaca, remark, dibuat_pada"
+                ") SELECT "
+                "id, user_id, pengirim_id, jenis, judul, dibaca, remark, dibuat_pada FROM notifikasi;"
+            )
+            conn.execute("DROP TABLE notifikasi;")
+            conn.execute("ALTER TABLE notifikasi_v5_tmp RENAME TO notifikasi;")
+
+    fk_errors = conn.execute("PRAGMA foreign_key_check;").fetchall()
+    if fk_errors:
+        raise RuntimeError(f"Pelanggaran foreign key saat migrasi skema v5: {len(fk_errors)} baris")
+
+
 def _migrasikan_skema_in_place(conn, schema_sql):
     """Migrasikan database versi lama ke SKEMA_VERSI dalam satu transaksi atomik dan batch terbatas."""
     tabel_ada = {
@@ -204,6 +331,7 @@ def _migrasikan_skema_in_place(conn, schema_sql):
                 pembaruan,
             )
 
+    _migrasi_tabel_v5(conn, tabel_ada)
     _jalankan_skema_transaksional(conn, schema_sql)
 
 

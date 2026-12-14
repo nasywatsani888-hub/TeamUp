@@ -179,11 +179,11 @@ QPushButton:disabled {{ background-color: {config.COLOR_PRIMARY_HOVER}; color: r
             (any(c.isupper() for c in pwd), "Kapital&nbsp;(A-Z)"),
             (any(c.islower() for c in pwd), "Kecil&nbsp;(a-z)"),
             (any(c.isdigit() for c in pwd), "Angka&nbsp;(0-9)"),
-            (any(not c.isalnum() for c in pwd), "Simbol"),
+            (any(not c.isalnum() and not c.isspace() for c in pwd), "Simbol"),
         ]
         hint_teks = ""
         for ok, text in rules:
-            segmen = f"<span style='color: #22C55E; font-weight: bold;'>✓ {text}</span>" if ok else f"<span style='color: #94A3B8;'>○ {text}</span>"
+            segmen = f"<span style='color: #22C55E; font-weight: bold;'>✓&nbsp;{text}</span>" if ok else f"<span style='color: #94A3B8;'>○&nbsp;{text}</span>"
             hint_teks = f"{hint_teks}, {segmen}" if hint_teks else segmen
         self.password_hint_label.setText(hint_teks)
 

@@ -74,7 +74,9 @@ class HomePage(ContentPage):
         banner_text.addStretch()
         banner_row.addLayout(banner_text, 1)   # kolom teks memakai sisa lebar (tidak terjepit gambar)
         banner_row.addWidget(helpers.make_image("banner_burung.png", sizes.BANNER_IMAGE_WIDTH, "🦜🦜🦜🦜", 56))
-        layout.addWidget(banner)
+        self.banner_box = QHBoxLayout()   # margin kanan diatur supaya banner selebar baris kartu
+        self.banner_box.addWidget(banner)
+        layout.addLayout(self.banner_box)
 
         # Kartu lomba: pakai CardGrid (bukan QHBoxLayout biasa) supaya kolomnya
         # menyesuaikan lebar jendela dan TIDAK PERNAH melebar sampai perlu geser
@@ -83,6 +85,8 @@ class HomePage(ContentPage):
         # supaya selalu sinkron dengan data_store.lomba_list terbaru.
         self.card_grid = CardGrid(sizes.LOMBA_CARD_WIDTH, sizes.LOMBA_CARD_SPACING)
         layout.addWidget(self.card_grid)
+        self.card_grid.lebar_baris.connect(
+            lambda lebar: self.banner_box.setContentsMargins(0, 0, max(0, self.card_grid.width() - lebar), 0))
         layout.addStretch()
 
         # Signal & Slot

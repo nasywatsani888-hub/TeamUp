@@ -19,7 +19,7 @@ SIDEBAR_AVATAR_SIZE = 48         # views/sidebar.py (kartu profil di sidebar)
 CONTENT_MARGIN = 32            # jarak tepi kolom tengah di tiap halaman dashboard
 
 # ---------- Kartu Lomba (dipakai di Beranda & halaman Lomba) ----------
-LOMBA_CARD_WIDTH = 230
+LOMBA_CARD_WIDTH = 220
 LOMBA_CARD_MIN_WIDTH = 150     # lebar minimum sebelum di-setFixedWidth
 LOMBA_CARD_SPACING = 20
 LOMBA_POSTER_HEIGHT = 200      # tinggi gambar poster di bagian atas kartu

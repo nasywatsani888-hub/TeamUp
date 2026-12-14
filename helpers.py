@@ -1,6 +1,7 @@
 # helpers.py — komponen kecil yang dipakai berulang
 import os
 import threading
+from datetime import date
 from functools import lru_cache
 from PySide6.QtCore import Qt, QPointF, QSize, QUrl
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
@@ -159,30 +160,48 @@ def _pixmap_poster(path, width, height, radius, bulat_bawah, mtime):
 EKSTENSI_POSTER = (".png", ".jpg", ".jpeg", ".webp")
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=8)
 def _isi_folder_poster(folder, mtime_folder):
-    """Daftar gambar di folder poster: {nama tanpa ekstensi (huruf kecil): path}.
-    'mtime_folder' (waktu ubah folder) ikut jadi kunci cache, jadi kalau ada file ditambah / dihapus /
-    diganti nama, daftar otomatis dibaca ulang. Tanpa cache, folder dibaca setiap kartu dibuat."""
+    """Daftar gambar di folder poster: {nama lengkap & nama tanpa ekstensi (huruf kecil): path}.
+    'mtime_folder' ikut jadi kunci cache supaya daftar otomatis dibaca ulang saat folder berubah."""
     ada = {}
+    if not os.path.isdir(folder):
+        return ada
     for nama_file in sorted(os.listdir(folder)):
         nama, ekstensi = os.path.splitext(nama_file)
         if ekstensi.lower() in EKSTENSI_POSTER:
-            ada.setdefault(nama.lower(), os.path.join(folder, nama_file))
+            jalur = os.path.join(folder, nama_file)
+            ada.setdefault(nama_file.lower(), jalur)
+            ada.setdefault(nama.lower(), jalur)
     return ada
 
 
 def cari_gambar_poster(daftar_nama):
-    """Path gambar di assets/poster/ dari daftar nama file TANPA ekstensi, atau '' kalau tidak ada.
-    Pencarian tidak peduli huruf besar/kecil ("Essay.JPG" = "essay.jpg"), boleh ada spasi di nama,
-    dan menerima ekstensi png / jpg / jpeg / webp."""
-    folder = os.path.join(config.ASSETS_DIR, "poster")
-    if not os.path.isdir(folder):
+    """Path gambar poster dari folder unggahan user lebih dulu lalu assets/poster/, atau '' jika belum ada.
+    Menerima string atau list/tuple nama file (dengan atau tanpa ekstensi, mis. 'poster.png' atau 'essay')."""
+    if not daftar_nama:
         return ""
-    ada = _isi_folder_poster(folder, os.path.getmtime(folder))
-    for nama in daftar_nama:
-        if nama.lower() in ada:
-            return ada[nama.lower()]
+    kandidat = [daftar_nama] if isinstance(daftar_nama, str) else list(daftar_nama)
+    folder_unggah = file_storage.folder_jenis("poster")
+    folder_assets = os.path.join(config.ASSETS_DIR, "poster")
+    peta_folder = []
+    for folder in (folder_unggah, folder_assets):
+        if os.path.isdir(folder):
+            peta_folder.append(_isi_folder_poster(folder, os.path.getmtime(folder)))
+
+    for nama in kandidat:
+        bersih = str(nama or "").strip()
+        if not bersih:
+            continue
+        kunci = bersih.lower()
+        stem = os.path.splitext(kunci)[0]
+        if os.path.splitext(kunci)[1] in EKSTENSI_POSTER and file_storage.berkas_ada("poster", bersih):
+            return file_storage.path_berkas("poster", bersih)
+        for ada in peta_folder:
+            if kunci in ada:
+                return ada[kunci]
+            if stem in ada:
+                return ada[stem]
     return ""
 
 
@@ -192,9 +211,11 @@ def poster_file(lomba):
 
 
 def make_thumbnail(post, size, radius):
-    """Kotak kecil bergambar untuk baris Postingan Saya (post["gambar"] = daftar nama file di
-    assets/poster/). None kalau gambarnya belum ada -> pemanggil memakai kotak polos."""
-    path = cari_gambar_poster(post.get("gambar", []))
+    """Kotak kecil bergambar untuk baris Postingan Saya (mengambil dari poster unggahan maupun assets/poster/)."""
+    kandidat = list(post.get("gambar") or [])
+    if post.get("poster"):
+        kandidat.append(post["poster"])
+    path = cari_gambar_poster(kandidat)
     if not path:
         return None
     label = QLabel()
@@ -468,7 +489,29 @@ BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
 
 
 def format_tanggal(tanggal):
-    """date -> '20 Oktober 2026'"""
+    """date / string ISO / rentang 'YYYY-MM-DD..YYYY-MM-DD' -> '20 Oktober 2026'."""
+    if not tanggal:
+        return ""
+    if isinstance(tanggal, str):
+        teks = tanggal.strip()
+        if ".." in teks:
+            bagian = [b.strip() for b in teks.split("..", 1)]
+            try:
+                d1 = date.fromisoformat(bagian[0])
+                d2 = date.fromisoformat(bagian[1])
+            except ValueError:
+                return teks
+            if d1 == d2:
+                return format_tanggal(d1)
+            if d1.year == d2.year and d1.month == d2.month:
+                return f"{d1.day} - {d2.day} {BULAN[d1.month - 1]} {d1.year}"
+            if d1.year == d2.year:
+                return f"{d1.day} {BULAN[d1.month - 1]} - {d2.day} {BULAN[d2.month - 1]} {d1.year}"
+            return f"{format_tanggal(d1)} - {format_tanggal(d2)}"
+        try:
+            tanggal = date.fromisoformat(teks)
+        except ValueError:
+            return teks
     return f"{tanggal.day} {BULAN[tanggal.month - 1]} {tanggal.year}"
 
 

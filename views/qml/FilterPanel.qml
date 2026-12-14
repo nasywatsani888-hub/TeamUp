@@ -49,7 +49,7 @@ Item {
         id: pop
         x: root.width - width; y: root.height + 6
         width: 520; padding: 24
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         background: Rectangle { radius: 16; color: "white"; border.color: "#D5DCE8" }
         onAboutToShow: root.draft = JSON.parse(JSON.stringify(root.selected))
 

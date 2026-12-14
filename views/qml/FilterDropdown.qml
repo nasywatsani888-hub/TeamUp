@@ -38,7 +38,7 @@ Item {
         id: pop
         x: root.width - width; y: root.height + 6   // rata kanan, tepat di bawah tombol
         width: 280; padding: 20
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         background: Rectangle { radius: 16; color: "white"; border.color: "#F5A623" }
 
         onAboutToShow: {   // isi centang sesuai pilihan yang sedang diterapkan

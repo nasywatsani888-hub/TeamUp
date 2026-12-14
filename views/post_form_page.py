@@ -1,9 +1,10 @@
 # views/post_form_page.py — formulir Unggah Info Lomba (baru) dan Perbaiki Informasi Lomba (revisi)
 import os
 import time
-from PySide6.QtCore import QDate, QLocale, QSize, Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QDateEdit, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QProgressBar,
+from datetime import date
+from PySide6.QtCore import QDate, QLocale, QPoint, QSize, Qt, Signal
+from PySide6.QtWidgets import (QCalendarWidget, QCheckBox, QDateEdit, QDialog, QFileDialog, QFrame,
+                               QGridLayout, QHBoxLayout, QLabel, QProgressBar,
                                QLineEdit, QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget)
 from views.base_page import BasePage
 from views.upload_dialog import DropZone, pola_filter
@@ -204,19 +205,41 @@ class PostFormPage(BasePage):
         self.judul_input = QLineEdit()
         self.judul_input.setPlaceholderText("Contoh: Hackathon Kampus 2026")
         left.addWidget(self.judul_input)
-        left.addWidget(self.make_field_label("Kategori"))
-        self.kategori_input = QComboBox()
-        self.kategori_input.addItems(data_store.KATEGORI_POSTINGAN)
-        self.kategori_input.setPlaceholderText("Pilih kategori")
-        left.addWidget(self.kategori_input)
+        left.addWidget(self.make_field_label("Kategori (bisa pilih lebih dari satu)"))
+        kat_grid = QGridLayout()
+        kat_grid.setHorizontalSpacing(14)
+        kat_grid.setVerticalSpacing(2)
+        self.kategori_checks = {}
+        for idx, kat in enumerate(data_store.KATEGORI_POSTINGAN):
+            cb = QCheckBox(kat)
+            cb.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.kategori_checks[kat] = cb
+            kat_grid.addWidget(cb, idx // 2, idx % 2)
+        left.addLayout(kat_grid)
+        self.kategori_lainnya_input = QLineEdit()
+        self.kategori_lainnya_input.setPlaceholderText("Tuliskan kategori lainnya (pisahkan dengan koma bila > 1)")
+        self.kategori_lainnya_input.hide()
+        left.addWidget(self.kategori_lainnya_input)
+        self.kategori_checks["Lainnya"].toggled.connect(self._toggle_kategori_lainnya)
+
         left.addWidget(self.make_field_label("Deskripsi"))
         self.deskripsi_input = QTextEdit()
+        self.deskripsi_input.setAcceptRichText(False)
         self.deskripsi_input.setFixedHeight(96)
         self.deskripsi_input.setPlaceholderText("Jelaskan lomba, peserta yang boleh ikut, dan ketentuan tim")
         left.addWidget(self.deskripsi_input)
+
+        left.addWidget(self.make_field_label("Syarat & Ketentuan (opsional)"))
+        self.syarat_input = QTextEdit()
+        self.syarat_input.setAcceptRichText(False)
+        self.syarat_input.setFixedHeight(84)
+        self.syarat_input.setPlaceholderText("Tulis satu syarat per baris, misalnya:\nMahasiswa aktif S1/D3\nTim terdiri dari 2-4 orang")
+        left.addWidget(self.syarat_input)
+
         left.addWidget(self.make_field_label("Poster Lomba"))
-        self.poster_field = FileField((".pdf",), config.MAX_POSTER_SIZE_MB,
-                                      f"Format PDF • Maksimal {config.MAX_POSTER_SIZE_MB} MB")
+        ekstensi_teks = ", ".join(ext.lstrip(".").upper() for ext in config.POSTER_EXTENSIONS)
+        self.poster_field = FileField(config.POSTER_EXTENSIONS, config.MAX_POSTER_SIZE_MB,
+                                      f"Format {ekstensi_teks} • Maksimal {config.MAX_POSTER_SIZE_MB} MB")
         left.addWidget(self.poster_field)
         left.addStretch()
 
@@ -224,15 +247,29 @@ class PostFormPage(BasePage):
         right.addWidget(self.make_section("Detail pelaksanaan"))
         dates = QHBoxLayout()
         dates.setSpacing(12)
-        self.tanggal_input = self.make_date_edit()
-        self.tenggat_input = self.make_date_edit()
-        for text, widget in (("Tanggal lomba", self.tanggal_input), ("Tenggat Lomba", self.tenggat_input)):
+        tanggal_box, self.tanggal_input = self.make_date_picker()
+        tenggat_box, self.tenggat_input = self.make_date_picker()
+        for text, widget in (("Tanggal lomba", tanggal_box), ("Tenggat Lomba", tenggat_box)):
             column = QVBoxLayout()
             column.setSpacing(6)
             column.addWidget(self.make_field_label(text))
             column.addWidget(widget)
             dates.addLayout(column, 1)
         right.addLayout(dates)
+
+        self.rentang_tanggal_cb = QCheckBox("Lomba berlangsung lebih dari 1 hari")
+        self.rentang_tanggal_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        right.addWidget(self.rentang_tanggal_cb)
+        self.selesai_container = QWidget()
+        selesai_lay = QVBoxLayout(self.selesai_container)
+        selesai_lay.setContentsMargins(0, 0, 0, 0)
+        selesai_lay.setSpacing(6)
+        selesai_lay.addWidget(self.make_field_label("Tanggal Selesai Lomba"))
+        selesai_box, self.tanggal_selesai_input = self.make_date_picker()
+        selesai_lay.addWidget(selesai_box)
+        self.selesai_container.hide()
+        right.addWidget(self.selesai_container)
+        self.rentang_tanggal_cb.toggled.connect(self.selesai_container.setVisible)
         right.addWidget(self.make_field_label("Link Pendaftaran Resmi"))
         self.link_input = QLineEdit()
         self.link_input.setPlaceholderText("https://...")
@@ -291,6 +328,102 @@ class PostFormPage(BasePage):
         edit.setDate(QDate.currentDate())
         return edit
 
+    def make_date_picker(self):
+        """QDateEdit + tombol ikon kalender eksplisit supaya mudah diubah di semua tema desktop."""
+        box = QWidget()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        edit = self.make_date_edit()
+        btn = QPushButton()
+        btn.setIcon(icons.make_icon("calendar", config.COLOR_NAVY, 16))
+        btn.setIconSize(QSize(16, 16))
+        btn.setFixedSize(34, 34)
+        btn.setToolTip("Pilih tanggal dari kalender")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setStyleSheet(
+            "QPushButton { background-color: #F3F8FD; border: 1px solid #B8C2CC; border-radius: 3px; }"
+            "QPushButton:hover { background-color: #E3F1FB; border-color: #0A7BCB; }"
+        )
+        btn.clicked.connect(lambda _c=False, e=edit, b=btn: self._buka_kalender(e, b))
+        row.addWidget(edit, 1)
+        row.addWidget(btn)
+        return box, edit
+
+    def _buka_kalender(self, edit, anchor):
+        popup = QDialog(self, Qt.WindowType.Popup)
+        lay = QVBoxLayout(popup)
+        lay.setContentsMargins(6, 6, 6, 6)
+        cal = QCalendarWidget()
+        cal.setSelectedDate(edit.date())
+        cal.setLocale(QLocale(QLocale.Language.Indonesian, QLocale.Country.Indonesia))
+        def _pilih(d):
+            edit.setDate(d)
+            popup.accept()
+        cal.clicked.connect(_pilih)
+        lay.addWidget(cal)
+        pos = anchor.mapToGlobal(QPoint(0, anchor.height() + 2))
+        popup.move(pos)
+        popup.exec()
+
+    def _toggle_kategori_lainnya(self, checked):
+        self.kategori_lainnya_input.setVisible(checked)
+        if checked:
+            self.kategori_lainnya_input.setFocus()
+        else:
+            self.kategori_lainnya_input.clear()
+
+    def _set_kategori_terpilih(self, teks):
+        for cb in self.kategori_checks.values():
+            cb.setChecked(False)
+        self.kategori_lainnya_input.clear()
+        self.kategori_lainnya_input.hide()
+        lainnya = []
+        for token in (t.strip() for t in str(teks or "").split(",") if t.strip()):
+            if token in self.kategori_checks and token != "Lainnya":
+                self.kategori_checks[token].setChecked(True)
+            else:
+                lainnya.append(token)
+        if lainnya:
+            self.kategori_checks["Lainnya"].setChecked(True)
+            self.kategori_lainnya_input.setText(", ".join(lainnya))
+            self.kategori_lainnya_input.show()
+
+    def _get_kategori_terpilih(self):
+        hasil = []
+        for kat in data_store.KATEGORI_POSTINGAN:
+            if not self.kategori_checks[kat].isChecked():
+                continue
+            if kat == "Lainnya":
+                ekstra = validasi.bersihkan_teks(self.kategori_lainnya_input.text())
+                if ekstra:
+                    hasil.append(ekstra)
+            else:
+                hasil.append(kat)
+        return ", ".join(hasil)
+
+    def _set_tanggal_lomba(self, nilai):
+        mulai = QDate.currentDate()
+        selesai = mulai
+        pakai_rentang = False
+        if isinstance(nilai, str) and ".." in nilai:
+            bagian = [b.strip() for b in nilai.split("..", 1)]
+            try:
+                d1 = date.fromisoformat(bagian[0])
+                d2 = date.fromisoformat(bagian[1])
+                mulai = QDate(d1.year, d1.month, d1.day)
+                selesai = QDate(d2.year, d2.month, d2.day)
+                pakai_rentang = (d1 != d2)
+            except ValueError:
+                pass
+        elif isinstance(nilai, date):
+            mulai = QDate(nilai.year, nilai.month, nilai.day)
+            selesai = mulai
+        self.tanggal_input.setDate(mulai)
+        self.tanggal_selesai_input.setDate(selesai)
+        self.rentang_tanggal_cb.setChecked(pakai_rentang)
+        self.selesai_container.setVisible(pakai_rentang)
+
     def set_invalid(self, widget, value):
         """Warnai kolom merah muda (field yang perlu diperbaiki)."""
         widget.setProperty("invalid", value)
@@ -305,10 +438,11 @@ class PostFormPage(BasePage):
         self.title_label.setText("Unggah info lomba")
         self.submit_button.setText("Kirim untuk verifikasi")
         self.judul_input.clear()
-        self.kategori_input.setCurrentIndex(-1)
+        self._set_kategori_terpilih("")
         self.deskripsi_input.clear()
+        self.syarat_input.clear()
         self.poster_field.clear()
-        self.tanggal_input.setDate(QDate.currentDate())
+        self._set_tanggal_lomba(None)
         self.tenggat_input.setDate(QDate.currentDate())
         self.link_input.clear()
         self.kontak_input.clear()
@@ -325,13 +459,14 @@ class PostFormPage(BasePage):
         self.title_label.setText("Perbaiki Informasi Lomba")
         self.submit_button.setText("Kirim untuk verifikasi")
         self.judul_input.setText(post["judul"])
-        self.kategori_input.setCurrentText(post["kategori"])
+        self._set_kategori_terpilih(post["kategori"])
         self.deskripsi_input.setPlainText(post["deskripsi"])
+        self.syarat_input.setPlainText(post.get("syarat", ""))
         self.poster_field.set_existing(post["poster"])
-        self.tanggal_input.setDate(QDate(post["tanggal_lomba"].year, post["tanggal_lomba"].month,
-                                         post["tanggal_lomba"].day))
-        self.tenggat_input.setDate(QDate(post["tenggat_lomba"].year, post["tenggat_lomba"].month,
-                                         post["tenggat_lomba"].day))
+        self._set_tanggal_lomba(post["tanggal_lomba"])
+        tenggat = post["tenggat_lomba"]
+        if isinstance(tenggat, date):
+            self.tenggat_input.setDate(QDate(tenggat.year, tenggat.month, tenggat.day))
         self.link_input.setText(post["link"])
         self.kontak_input.setText(post["kontak"])
         self.dokumen_field.set_existing(post["dokumen"])
@@ -343,8 +478,12 @@ class PostFormPage(BasePage):
         if self.sedang_mengirim:            # klik ganda saat berkas masih disalin: abaikan (jangan mulai worker kedua)
             return
         judul = validasi.bersihkan_teks(self.judul_input.text())
-        kategori = validasi.bersihkan_teks(self.kategori_input.currentText())
+        if self.kategori_checks["Lainnya"].isChecked() and not validasi.bersihkan_teks(self.kategori_lainnya_input.text()):
+            helpers.show_error(self.message_label, "Tuliskan nama kategori pada kolom Lainnya terlebih dahulu.")
+            return
+        kategori = self._get_kategori_terpilih()
         deskripsi = validasi.bersihkan_teks(self.deskripsi_input.toPlainText(), satu_baris=False)
+        syarat = validasi.bersihkan_teks(self.syarat_input.toPlainText(), satu_baris=False)
         link = validasi.bersihkan_teks(self.link_input.text())
         kontak = validasi.bersihkan_teks(self.kontak_input.text())
 
@@ -352,12 +491,23 @@ class PostFormPage(BasePage):
             helpers.show_error(self.message_label, "Mohon lengkapi semua data terlebih dahulu.")
             return
         pesan = (validasi.periksa_teks(judul, "Judul lomba", "judul")
+                 or validasi.periksa_teks(kategori, "Kategori", "kategori")
                  or validasi.periksa_teks(deskripsi, "Deskripsi", "deskripsi")
+                 or (validasi.periksa_teks(syarat, "Syarat & ketentuan", "syarat") if syarat else "")
                  or validasi.periksa_url(link)                  # hanya https:// (revisi dosen)
                  or validasi.periksa_kontak(kontak))            # nomor telepon ATAU email yang valid
         if pesan:
             helpers.show_error(self.message_label, pesan)
             return
+        tgl_mulai = self.tanggal_input.date().toPython()
+        if self.rentang_tanggal_cb.isChecked():
+            tgl_selesai = self.tanggal_selesai_input.date().toPython()
+            if tgl_selesai < tgl_mulai:
+                helpers.show_error(self.message_label, "Tanggal selesai lomba tidak boleh lebih awal dari tanggal mulai.")
+                return
+            tanggal_lomba = (tgl_mulai, tgl_selesai) if tgl_selesai != tgl_mulai else tgl_mulai
+        else:
+            tanggal_lomba = tgl_mulai
         if self.mode == "revisi" and link == self.link_awal and self.link_input.property("invalid"):
             helpers.show_error(self.message_label,
                                "Link pendaftaran belum diperbaiki. Mohon ubah sesuai catatan admin.")
@@ -368,8 +518,8 @@ class PostFormPage(BasePage):
         nama_poster, tugas_poster = self.rencanakan_salin(self.poster_field, "poster")
         nama_dokumen, tugas_dokumen = self.rencanakan_salin(self.dokumen_field, "dokumen")
         data = {
-            "judul": judul, "kategori": kategori, "deskripsi": deskripsi,
-            "tanggal_lomba": self.tanggal_input.date().toPython(),
+            "judul": judul, "kategori": kategori, "deskripsi": deskripsi, "syarat": syarat,
+            "tanggal_lomba": tanggal_lomba,
             "tenggat_lomba": self.tenggat_input.date().toPython(),
             "link": link, "kontak": kontak,
             "poster": nama_poster, "dokumen": nama_dokumen,

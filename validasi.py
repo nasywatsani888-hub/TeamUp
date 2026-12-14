@@ -159,17 +159,18 @@ ATURAN_PASSWORD = "Min 16 karakter, besar, kecil, angka & simbol"        # teks 
 
 def periksa_password(password, email=""):
     """Kebijakan password (revisi dosen): 16-128 karakter, mengandung huruf BESAR, huruf kecil, angka, dan
-    simbol; bukan password umum; tidak memuat bagian depan email sendiri. Spasi di awal/akhir TIDAK dibuang:
-    password dipakai apa adanya. Satu-satunya sumber aturan: helpers.is_valid_password memanggil fungsi ini."""
+    simbol; bukan password umum; tidak memuat bagian depan email sendiri. Spasi TIDAK diperbolehkan sama sekali. Satu-satunya sumber aturan: helpers.is_valid_password memanggil fungsi ini."""
     minimal, maksimal = BATAS["password"]
     pesan_aturan = (f"Password minimal {minimal} karakter dan mengandung huruf besar, huruf kecil, angka, "
                     "dan simbol.")
+    if any(h.isspace() for h in password):
+        return "Password tidak boleh mengandung spasi."
     if len(password) < minimal:
         return pesan_aturan
     if len(password) > maksimal:
         return f"Password maksimal {maksimal} karakter."
     if not (any(h.isupper() for h in password) and any(h.islower() for h in password)
-            and any(h.isdigit() for h in password) and any(not h.isalnum() for h in password)):
+            and any(h.isdigit() for h in password) and any(not h.isalnum() and not h.isspace() for h in password)):
         return pesan_aturan
     if password.lower() in PASSWORD_UMUM:
         return "Password terlalu umum dan mudah ditebak. Pilih yang lain."
@@ -189,7 +190,7 @@ def kekuatan_password(password):
     skor += len(password) >= 16
     skor += any(h.islower() for h in password) and any(h.isupper() for h in password)
     skor += any(h.isdigit() for h in password) and any(h.isalpha() for h in password)
-    skor += any(not h.isalnum() for h in password)
+    skor += any(not h.isalnum() and not h.isspace() for h in password)
     if password.lower() in PASSWORD_UMUM:
         skor = 0
     skor = min(skor, 4)

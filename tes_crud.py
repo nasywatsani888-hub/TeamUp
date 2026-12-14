@@ -144,12 +144,13 @@ class TestTeamUpCRUD(unittest.TestCase):
     # =========================================================================
     def test_05_lifecycle_postingan_dan_aturan_bisnis(self):
         """Menguji alur pengajuan lomba: Buat -> Minta Revisi -> Perbaiki -> Setujui -> Tolak Hapus."""
-        # 1. User membuat postingan baru
+        # 1. User membuat postingan baru beserta syarat & ketentuan
         data_post = {
             "judul": "AI Hackathon Kampus 2026",
-            "kategori": "Hackathon",
+            "kategori": "Hackathon, Desain/UI-UX",
             "penyelenggara": "Fakultas Teknik",
             "deskripsi": "Lomba inovasi aplikasi AI",
+            "syarat": "Mahasiswa aktif S1/D3\nTim 2-4 orang",
             "link": "https://example.com/daftar"
         }
         post_id = repository.tambah_postingan("farhan@teamup.com", data_post)
@@ -157,6 +158,7 @@ class TestTeamUpCRUD(unittest.TestCase):
 
         post_awal = next(p for p in repository.muat_postingan() if p["id"] == post_id)
         self.assertEqual(post_awal["status"], "Ditangguhkan", "Status awal postingan harus Ditangguhkan")
+        self.assertEqual(post_awal["syarat"], data_post["syarat"])
 
         # 2. Admin meminta revisi (otomatis memicu notifikasi)
         repository.putuskan_postingan(
@@ -177,16 +179,15 @@ class TestTeamUpCRUD(unittest.TestCase):
         self.assertEqual(post_perbaikan["status"], "Ditangguhkan")
         self.assertEqual(post_perbaikan["link"], "https://example.com/daftar-resmi")
 
-        # 4. Admin menyetujui postingan
+        # 4. Admin menyetujui postingan -> tampil di katalog lomba beserta syaratnya
         repository.putuskan_postingan(post_id, status="Disetujui", oleh="admin@teamup.com")
         post_setuju = next(p for p in repository.muat_postingan() if p["id"] == post_id)
         self.assertEqual(post_setuju["status"], "Disetujui")
+        lomba_pub = next((l for l in repository.muat_lomba() if l["judul"] == "AI Hackathon Kampus 2026"), None)
+        self.assertIsNotNone(lomba_pub, "Postingan yang disetujui harus terbit di katalog lomba")
+        self.assertEqual(lomba_pub["syarat"], ["Mahasiswa aktif S1/D3", "Tim 2-4 orang"])
 
-        # 5. ATURAN BISNIS: Postingan yang sudah Disetujui TIDAK BOLEH dihapus!
-        with self.assertRaises(repository.AturanBisnis):
-            repository.hapus_postingan(post_id, email_pemilik="farhan@teamup.com")
-
-        # 6. ATURAN KEAMANAN: User lain tidak boleh memperbarui postingan ini!
+        # 5. ATURAN KEAMANAN: User lain tidak boleh memperbarui atau menghapus postingan ini!
         user2_data = {
             "nama": "User Lain",
             "email": "user2@teamup.com",
@@ -196,6 +197,26 @@ class TestTeamUpCRUD(unittest.TestCase):
 
         with self.assertRaises(repository.AturanBisnis):
             repository.perbarui_postingan(post_id, {"judul": "Bajak Judul"}, email_pemilik="user2@teamup.com")
+        with self.assertRaises(repository.HakAksesDitolak):
+            repository.hapus_postingan(post_id, email_pemilik="user2@teamup.com")
+
+        # 6. Admin menarik kembali lomba -> status Ditarik, notifikasi 'ditarik', & lomba terhapus dari katalog
+        repository.putuskan_postingan(
+            post_id, status="Ditarik", alasan_singkat="Dibatalkan penyelenggara",
+            catatan_admin="Penyelenggara membatalkan pelaksanaan tahun ini.", oleh="admin@teamup.com"
+        )
+        post_ditarik = next(p for p in repository.muat_postingan() if p["id"] == post_id)
+        self.assertEqual(post_ditarik["status"], "Ditarik")
+        self.assertIsNone(next((l for l in repository.muat_lomba() if l["judul"] == "AI Hackathon Kampus 2026"), None))
+        notif_user = repository.muat_notifikasi(email_pemilik="farhan@teamup.com")
+        self.assertTrue(any(n["jenis"] == "ditarik" and "AI Hackathon" in n["judul"] for n in notif_user))
+
+        # 7. Setujui ulang lalu uji pemilik menghapus postingan Disetujui -> ikut mencabut lomba publik
+        repository.putuskan_postingan(post_id, status="Disetujui", oleh="admin@teamup.com")
+        self.assertIsNotNone(next((l for l in repository.muat_lomba() if l["judul"] == "AI Hackathon Kampus 2026"), None))
+        self.assertTrue(repository.hapus_postingan(post_id, email_pemilik="farhan@teamup.com"))
+        self.assertIsNone(next((p for p in repository.muat_postingan() if p["id"] == post_id), None))
+        self.assertIsNone(next((l for l in repository.muat_lomba() if l["judul"] == "AI Hackathon Kampus 2026"), None))
 
     # =========================================================================
     # 5. PENGUJIAN NOTIFIKASI & RIWAYAT (UPSERT)

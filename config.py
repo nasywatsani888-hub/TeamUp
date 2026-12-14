@@ -11,8 +11,9 @@ WINDOW_MIN_HEIGHT = 600
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 
-# Aturan upload poster lomba (sesuai dokumen alur)
+# Aturan upload poster lomba (hanya gambar agar bisa tampil sebagai poster di kartu & detail)
 MAX_POSTER_SIZE_MB = 10
+POSTER_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 
 # Warna (disesuaikan dengan tampilan yang kamu kirim)
 COLOR_PRIMARY = "#0A7BCB"

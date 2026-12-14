@@ -227,8 +227,16 @@ def seed_database():
         # =====================================================================
         # 3. SEED POSTINGAN (idempoten per record, mengisi baris yang hilang)
         # =====================================================================
+        # Postingan contoh TIDAK dimasukkan secara bawaan: berkasnya (poster/dokumen) fiktif sehingga tidak bisa dibuka
+        # admin, dan antrian verifikasi jadi tercampur dengan data uji sungguhan. Set TEAMUP_SEED_POSTINGAN=1 bila perlu.
+        seed_postingan = os.environ.get("TEAMUP_SEED_POSTINGAN") == "1"
+        if not seed_postingan:
+            # Bersihkan sisa seed lama di database yang sudah terlanjur terisi (hanya baris bertanda remark seeder).
+            cursor.execute("DELETE FROM postingan WHERE remark = 'Postingan contoh seeder';")
+            if cursor.rowcount:
+                print(f"[SEED] Menghapus {cursor.rowcount} postingan contoh lama.")
         cetak_post = False
-        for p in data_store.postingan_list:
+        for p in (data_store.postingan_list if seed_postingan else []):
             post_id = p.get("id")
             if post_id is not None and cursor.execute("SELECT 1 FROM postingan WHERE id = ?;", (post_id,)).fetchone():
                 continue

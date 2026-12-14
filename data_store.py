@@ -237,10 +237,10 @@ notifikasi_list = [
 
 
 # Postingan lomba yang diunggah user (Unggah Postingan -> Postingan Saya).
-# status: "Ditangguhkan" (sedang ditinjau admin) | "Disetujui" | "Revisi" | "Ditolak"
+# status: "Ditangguhkan" (sedang ditinjau admin) | "Disetujui" | "Revisi" | "Ditolak" | "Ditarik"
 # alasan_singkat = ringkasan 1 baris di daftar; catatan_admin = penjelasan lengkap dari admin.
 # bagian_diperbaiki = field yang ditandai admin (saat ini hanya "link").
-STATUS_POSTINGAN = ["Ditangguhkan", "Disetujui", "Revisi", "Ditolak"]
+STATUS_POSTINGAN = ["Ditangguhkan", "Disetujui", "Revisi", "Ditolak", "Ditarik"]
 KATEGORI_POSTINGAN = ["Hackathon", "Desain/UI-UX", "KTI/PKM", "Lomba Bisnis",
                       "Seni & Sastra", "Debat", "Robotics", "Lainnya"]
 
@@ -249,8 +249,10 @@ def _postingan_baru(post_id, data):
     """Bungkus data form menjadi satu postingan lengkap (status awal: Ditangguhkan)."""
     return {
         "id": post_id, "judul": data["judul"], "kategori": data["kategori"],
-        "gambar": [],   # nama file di assets/poster/ untuk kotak kecil di daftar (poster PDF belum bisa dijadikan gambar)
+        "gambar": [],
         "penyelenggara": data["penyelenggara"], "deskripsi": data["deskripsi"],
+        "syarat": data.get("syarat", ""),
+        "lomba_id": None,
         "tanggal_lomba": data["tanggal_lomba"], "tenggat_lomba": data["tenggat_lomba"],
         "link": data["link"], "kontak": data["kontak"],
         "poster": data["poster"], "dokumen": data["dokumen"],
@@ -776,18 +778,27 @@ def get_partners(kategori_dipilih=(), urutan=URUTAN_DEFAULT):
 KATEGORI_LOMBA_KEAHLIAN = {
     "Robotics": ["robot", "elektro", "mekanik", "embedded", "hardware", "programmer"],
     "UI/UX": ["ui/ux", "ui ux", "desain", "design", "ilustrasi"],
+    "Desain/UI-UX": ["ui/ux", "ui ux", "desain", "design", "ilustrasi"],
     "Essay": ["essay", "menulis", "penulis", "riset"],
+    "KTI/PKM": ["essay", "menulis", "penulis", "riset", "kti", "pkm"],
     "Coding": ["programmer", "coding", "developer", "backend", "frontend", "algoritma", "web"],
     "Debat": ["debat", "public speaking", "komunikasi"],
     "Hackathon": ["programmer", "developer", "frontend", "backend", "coding", "fullstack"],
+    "Lomba Bisnis": ["bisnis", "marketing", "finance", "pitching", "manajemen"],
 }
 
 
 def cari_partner_sesuai_keahlian(kategori_lomba, count=3):
-    """Cocokkan kategori lomba dengan keahlian user lain dengan cache per kategori."""
+    """Cocokkan kategori lomba (tunggal atau koma-terpisah) dengan keahlian user lain."""
     if count <= 0:
         return []
-    kata_kunci = [k.lower() for k in KATEGORI_LOMBA_KEAHLIAN.get(kategori_lomba, [])]
+    daftar_kategori = [k.strip() for k in str(kategori_lomba or "").split(",") if k.strip()]
+    kata_kunci = []
+    for kat in daftar_kategori:
+        for kw in KATEGORI_LOMBA_KEAHLIAN.get(kat, []):
+            kl = kw.lower()
+            if kl not in kata_kunci:
+                kata_kunci.append(kl)
     if not kata_kunci:
         return []
 
@@ -944,17 +955,14 @@ def kirim_ulang_postingan(post_id, data):
 
 
 def hapus_postingan(post_id):
-    """Batalkan/hapus pengajuan dari DB via repository."""
-    global postingan_list
+    """Batalkan/hapus pengajuan dari DB via repository dan sinkronkan ulang katalog lomba serta postingan."""
     _pastikan_db_terseed()
     try:
         repository.hapus_postingan(post_id, _email_aktif())
     except repository.HakAksesDitolak:
         penanganan_error.catat_keamanan("akses_ditolak", aksi="hapus_postingan", id=post_id, pelaku=_email_aktif())
         raise
-    baru = repository.muat_postingan(limit=PRELOAD_LIMIT)
-    with _store_lock:
-        postingan_list = baru
+    segarkan_dari_db()
 
 
 def hitung_postingan():

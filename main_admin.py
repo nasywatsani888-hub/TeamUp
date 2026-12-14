@@ -95,6 +95,7 @@ class AdminMainWindow(QMainWindow):
         self.riwayat_page = AdminHistoryPage()
         self.help_page = AdminHelpPage()
         self.splash_page = SplashPage()
+        self._review_origin = self.antrian_page
 
         for page in (self.login_page, self.dashboard_page, self.antrian_page,
                      self.detail_review_page, self.riwayat_page, self.help_page,
@@ -122,11 +123,11 @@ class AdminMainWindow(QMainWindow):
         self.antrian_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
         self.antrian_page.logout_clicked.connect(self.handle_logout)
         self.antrian_page.bantuan_clicked.connect(self.handle_bantuan)
-        self.antrian_page.tinjau_clicked.connect(self.handle_tinjau_lomba)
+        self.antrian_page.tinjau_clicked.connect(lambda p: self.handle_tinjau_lomba(p, "antrian"))
 
         # 4. Detail Tinjauan Lomba
-        self.detail_review_page.back_clicked.connect(lambda: self.show_page(self.antrian_page))
-        self.detail_review_page.action_completed.connect(lambda: self.show_page(self.antrian_page))
+        self.detail_review_page.back_clicked.connect(lambda: self.show_page(self._review_origin))
+        self.detail_review_page.action_completed.connect(lambda: self.show_page(self._review_origin))
         self.detail_review_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
         self.detail_review_page.riwayat_clicked.connect(lambda: self.show_page(self.riwayat_page))
         self.detail_review_page.logout_clicked.connect(self.handle_logout)
@@ -137,7 +138,7 @@ class AdminMainWindow(QMainWindow):
         self.riwayat_page.antrian_clicked.connect(lambda: self.show_page(self.antrian_page))
         self.riwayat_page.logout_clicked.connect(self.handle_logout)
         self.riwayat_page.bantuan_clicked.connect(self.handle_bantuan)
-        self.riwayat_page.tinjau_clicked.connect(self.handle_tinjau_lomba)
+        self.riwayat_page.tinjau_clicked.connect(lambda p: self.handle_tinjau_lomba(p, "riwayat"))
 
         # 6. Pusat Bantuan (Help Page)
         self.help_page.dashboard_clicked.connect(lambda: self.show_page(self.dashboard_page))
@@ -151,8 +152,9 @@ class AdminMainWindow(QMainWindow):
         if hasattr(page, "on_show"):
             page.on_show()
 
-    def handle_tinjau_lomba(self, post):
-        self.detail_review_page.load_post(post)
+    def handle_tinjau_lomba(self, post, origin="antrian"):
+        self._review_origin = self.riwayat_page if origin == "riwayat" else self.antrian_page
+        self.detail_review_page.load_post(post, dari=origin)
         self.show_page(self.detail_review_page)
 
     def closeEvent(self, event):
