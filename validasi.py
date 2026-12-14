@@ -34,7 +34,9 @@ BATAS = {
     "universitas": (2, 100),
     "domisili": (2, 80),
     "judul": (5, 120),
+    "kategori": (2, 160),
     "deskripsi": (20, 3000),
+    "syarat": (0, 2000),
     "url": (10, 2048),
 }
 

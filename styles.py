@@ -376,10 +376,6 @@ POST_FORM_STYLE = f"""
 }}
 #PostForm QLineEdit[invalid="true"] {{ background-color: #F7C6C6; border: 1px solid #E57373; }}
 #PostForm QComboBox::drop-down {{ border: none; width: 26px; }}
-#PostForm QDateEdit::drop-down {{
-    subcontrol-origin: padding; subcontrol-position: top right;
-    width: 28px; border-left: 1px solid #CBD6E2; background-color: #F3F8FD;
-}}
 #PostForm QCheckBox {{ font-size: 12px; color: {COLOR_TEXT}; spacing: 6px; padding: 3px 0px; }}
 #PostForm QCheckBox::indicator {{
     width: 16px; height: 16px; border: 1px solid #94A3B8; border-radius: 3px; background-color: white;

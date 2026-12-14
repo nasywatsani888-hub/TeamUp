@@ -87,7 +87,7 @@ class FileField(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         self.zone = DropZone()
-        self.zone.setFixedHeight(sizes.POST_FORM_FILE_HEIGHT)
+        self.zone.setMinimumHeight(sizes.POST_FORM_FILE_HEIGHT)
         self.zone.text_label.setStyleSheet("font-size: 12px;")
         layout.addWidget(self.zone)
         hint_label = QLabel(hint)
@@ -211,7 +211,7 @@ class PostFormPage(BasePage):
         kat_grid.setVerticalSpacing(2)
         self.kategori_checks = {}
         for idx, kat in enumerate(data_store.KATEGORI_POSTINGAN):
-            cb = QCheckBox(kat)
+            cb = QCheckBox(kat.replace("&", "&&"))
             cb.setCursor(Qt.CursorShape.PointingHandCursor)
             self.kategori_checks[kat] = cb
             kat_grid.addWidget(cb, idx // 2, idx % 2)
@@ -257,7 +257,7 @@ class PostFormPage(BasePage):
             dates.addLayout(column, 1)
         right.addLayout(dates)
 
-        self.rentang_tanggal_cb = QCheckBox("Lomba berlangsung lebih dari 1 hari")
+        self.rentang_tanggal_cb = QCheckBox("Berlangsung beberapa hari")
         self.rentang_tanggal_cb.setCursor(Qt.CursorShape.PointingHandCursor)
         right.addWidget(self.rentang_tanggal_cb)
         self.selesai_container = QWidget()
@@ -322,7 +322,9 @@ class PostFormPage(BasePage):
 
     def make_date_edit(self):
         edit = QDateEdit()
-        edit.setCalendarPopup(True)
+        edit.setCalendarPopup(False)
+        edit.setButtonSymbols(QDateEdit.ButtonSymbols.NoButtons)
+        edit.setFixedHeight(34)
         edit.setLocale(QLocale(QLocale.Language.Indonesian, QLocale.Country.Indonesia))
         edit.setDisplayFormat("d MMMM yyyy")
         edit.setDate(QDate.currentDate())
@@ -352,17 +354,46 @@ class PostFormPage(BasePage):
 
     def _buka_kalender(self, edit, anchor):
         popup = QDialog(self, Qt.WindowType.Popup)
+        popup.setStyleSheet("""
+QDialog { background-color: #FFFFFF; border: 1px solid #CBD6E2; border-radius: 8px; }
+QCalendarWidget QWidget { alternate-background-color: #F8FAFC; background-color: #FFFFFF; color: #1F2937; }
+QCalendarWidget QWidget#qt_calendar_navigationbar {
+    background-color: #0F2E6B; border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 4px;
+}
+QCalendarWidget QToolButton {
+    color: #FFFFFF; font-weight: bold; font-size: 12px; background: transparent; border: none; padding: 4px 8px;
+}
+QCalendarWidget QToolButton:hover { background-color: rgba(255, 255, 255, 0.18); border-radius: 4px; }
+QCalendarWidget QToolButton::menu-indicator { image: none; }
+QCalendarWidget QMenu { background-color: #FFFFFF; color: #1F2937; border: 1px solid #CBD6E2; }
+QCalendarWidget QSpinBox { background-color: #FFFFFF; color: #0F2E6B; border-radius: 3px; padding: 2px 6px; font-weight: bold; }
+QCalendarWidget QAbstractItemView:enabled {
+    background-color: #FFFFFF; color: #1F2937;
+    selection-background-color: #0A7BCB; selection-color: #FFFFFF;
+    font-size: 12px; outline: 0;
+}
+QCalendarWidget QAbstractItemView:disabled { color: #CBD5E1; }
+""")
         lay = QVBoxLayout(popup)
         lay.setContentsMargins(6, 6, 6, 6)
         cal = QCalendarWidget()
         cal.setSelectedDate(edit.date())
+        cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+        cal.setMinimumSize(300, 230)
         cal.setLocale(QLocale(QLocale.Language.Indonesian, QLocale.Country.Indonesia))
         def _pilih(d):
             edit.setDate(d)
             popup.accept()
         cal.clicked.connect(_pilih)
         lay.addWidget(cal)
-        pos = anchor.mapToGlobal(QPoint(0, anchor.height() + 2))
+        popup.adjustSize()
+        pos = anchor.mapToGlobal(QPoint(anchor.width() - popup.width(), anchor.height() + 4))
+        screen = anchor.screen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            x = max(avail.left() + 8, min(pos.x(), avail.right() - popup.width() - 8))
+            y = max(avail.top() + 8, min(pos.y(), avail.bottom() - popup.height() - 8))
+            pos = QPoint(x, y)
         popup.move(pos)
         popup.exec()
 
